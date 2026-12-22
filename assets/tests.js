@@ -16,6 +16,12 @@ const TESTS = [
         versions: [
           { name: 'extra high', file: '1_haiku5.5_starship', duration: '14 min 41 s' }
         ]
+      },
+      {
+        name: 'Opus 5.6',
+        versions: [
+          { name: 'extra high', file: '1_opus5.6_starship', duration: '28 min 28 s' }
+        ]
       }
     ]
   }
