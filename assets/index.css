@@ -38,15 +38,18 @@ header p { margin-top: 8px; }
 nav { display: flex; flex-wrap: wrap; gap: 8px 24px; }
 nav:not(:empty) { margin-top: 20px; }
 
+/* Modely sdílejí stejnou mřížku jako karty verzí, takže modely s jednou verzí stojí vedle sebe. */
+.test, .model ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); column-gap: 24px; }
 .test { margin-top: 48px; padding-top: 28px; border-top: 1px solid var(--line); }
 .test-heading p { max-width: 65ch; margin-top: 4px; }
 h2 { font-size: 28px; line-height: 1.2; }
 
 .model { margin-top: 28px; }
+/* Nadpis testu a model s více verzemi zabírají celý řádek. */
+.test-heading, .model:has(li + li) { grid-column: 1 / -1; }
 h3 { margin-bottom: 12px; font-size: 19px; }
 
-/* Karty verzí se skládají vedle sebe podle šířky okna, osamocená karta se neroztáhne. */
-.model ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 24px; padding: 0; list-style: none; }
+.model ul { row-gap: 24px; padding: 0; list-style: none; }
 .model a { display: block; color: inherit; font-weight: 600; text-decoration: none; }
 .model img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; margin-bottom: 10px; border-radius: 6px; background: var(--line); }
 .model a:hover span { color: var(--accent); text-decoration: underline; text-underline-offset: 4px; }
