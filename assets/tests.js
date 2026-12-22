@@ -26,7 +26,8 @@ const TESTS = [
       {
         name: 'Opus 5.6',
         versions: [
-          { name: 'medium', file: '1_opus5.6-medium_starship', duration: '11 min 21 s' }
+          { name: 'medium', file: '1_opus5.6-medium_starship', duration: '11 min 21 s' },
+          { name: 'extra high', file: '1_opus5.6_starship', duration: '47 min 35 s' }
         ]
       }
     ]
