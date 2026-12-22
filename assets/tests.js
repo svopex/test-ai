@@ -8,7 +8,7 @@ const TESTS = [
     id: 'starship',
     number: 1,
     title: 'Starship',
-    description: '3D přenos startu rakety a zachycení prvního stupně rameny věže. Three.js, vše procedurálně v jednom souboru.',
+    description: '3D přenos startu rakety a zachycení prvního stupně rameny věže. Vše procedurálně v jednom HTML souboru.',
     models: []
   }
 ];
