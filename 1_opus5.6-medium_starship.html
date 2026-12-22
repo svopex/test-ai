@@ -1,0 +1,1080 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Starship: start a zachycení Super Heavy</title>
+<style>
+:root { --ink: #f4f6f8; --dim: rgba(244,246,248,.58); --line: rgba(244,246,248,.22); --live: #e5322d; }
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; background: #000; overflow: hidden; }
+body { color: var(--ink); font-family: "Helvetica Neue", Arial, sans-serif; font-variant-numeric: tabular-nums; }
+#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+#view:active { cursor: grabbing; }
+#cut { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; }
+.clean .ui { display: none !important; }
+.top { position: fixed; top: 24px; left: 28px; right: 28px; display: flex; justify-content: space-between; align-items: center; pointer-events: none; font-size: 13px; text-shadow: 0 1px 4px rgba(0,0,0,.55); }
+.live { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.live b { background: var(--live); padding: 4px 9px; border-radius: 2px; text-shadow: none; }
+.bar { position: fixed; left: 0; right: 0; bottom: 0; padding: 70px 28px 20px; pointer-events: none;
+  background: linear-gradient(transparent, rgba(3,6,10,.78) 62%); display: grid; grid-template-columns: 1fr minmax(260px, 1.1fr) 1fr; gap: 28px; align-items: end; }
+.craft { display: flex; gap: 18px; align-items: center; }
+.craft.right { flex-direction: row-reverse; }
+.craft canvas { width: 84px; height: 84px; flex: none; }
+.craft h2 { font-size: 12px; font-weight: 600; color: var(--dim); margin-bottom: 5px; }
+.row { display: flex; align-items: baseline; gap: 7px; font-size: 12px; color: var(--dim); }
+.row span { width: 58px; }
+.row b { font-size: 21px; line-height: 1.2; font-weight: 600; color: var(--ink); min-width: 62px; text-align: right; }
+.fuel { height: 3px; background: var(--line); margin-top: 7px; width: 170px; }
+.fuel i { display: block; height: 100%; background: var(--ink); transform-origin: left; }
+.mid { text-align: center; }
+#clock { font-size: 40px; font-weight: 600; line-height: 1; }
+#event { font-size: 14px; margin: 8px 0 12px; min-height: 17px; }
+#track { position: relative; height: 18px; pointer-events: auto; cursor: pointer; }
+#track::before { content: ""; position: absolute; left: 0; right: 0; top: 8px; height: 2px; background: var(--line); }
+#fill { position: absolute; left: 0; top: 8px; height: 2px; width: 100%; background: var(--ink); transform-origin: left; }
+#track u { position: absolute; top: 5px; width: 2px; height: 8px; background: var(--ink); opacity: .6; }
+.tools { position: fixed; top: 58px; right: 28px; display: flex; gap: 8px; opacity: 0; transition: opacity .3s; }
+.active .tools, .tools:focus-within { opacity: 1; }
+button { font: inherit; font-size: 13px; color: var(--ink); background: rgba(6,10,15,.6); border: 1px solid var(--line); border-radius: 3px; padding: 8px 12px; cursor: pointer; }
+button:hover { background: rgba(40,48,58,.8); }
+button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+#fail { position: fixed; inset: 0; display: none; place-items: center; padding: 24px; text-align: center; }
+@media (max-width: 820px) {
+  .bar { grid-template-columns: 1fr 1fr; gap: 12px; padding: 50px 16px 14px; }
+  .mid { grid-column: 1 / -1; grid-row: 1; }
+  .craft canvas, .fuel { display: none; }
+  .row b { font-size: 16px; min-width: 50px; }
+  .top { left: 16px; right: 16px; top: 16px; }
+  .tools { right: 16px; top: 48px; }
+  #clock { font-size: 30px; }
+}
+</style>
+</head>
+<body class="active">
+<canvas id="view" aria-label="3D přenos startu a návratu rakety"></canvas>
+<div id="cut"></div>
+<div class="top ui"><div class="live"><b>ŽIVĚ</b><span>Starship, zkušební let (simulace)</span></div><div id="camName"></div></div>
+<div class="tools ui">
+  <button id="play">Pozastavit</button><button id="sound">Zapnout zvuk</button><button id="director">Zpět do režie</button><button id="full">Celá obrazovka</button>
+</div>
+<div class="bar ui">
+  <div class="craft"><canvas id="engB" width="168" height="168"></canvas><div><h2>Super Heavy</h2>
+    <div class="row"><span>Rychlost</span><b id="bV">0</b>km/h</div><div class="row"><span>Výška</span><b id="bH">0</b>km</div><div class="fuel"><i id="bF"></i></div></div></div>
+  <div class="mid"><div id="clock">T-00:00:00</div><div id="event"></div><div id="track"><div id="fill"></div></div></div>
+  <div class="craft right"><canvas id="engS" width="168" height="168"></canvas><div><h2>Starship</h2>
+    <div class="row"><span>Rychlost</span><b id="sV">0</b>km/h</div><div class="row"><span>Výška</span><b id="sH">0</b>km</div><div class="fuel"><i id="sF"></i></div></div></div>
+</div>
+<div id="fail">Tato scéna potřebuje prohlížeč s podporou WebGL 2 a vykreslování do HDR textur.</div>
+
+<script>
+'use strict';
+// ============================================================================
+// Matematika a pomocné funkce
+// ============================================================================
+const V = {
+  add: (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]],
+  sub: (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]],
+  mul: (a, s) => [a[0] * s, a[1] * s, a[2] * s],
+  dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+  cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
+  len: a => Math.hypot(a[0], a[1], a[2]),
+  norm: a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; }
+};
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, k) => a + (b - a) * k;
+const smooth = (a, b, x) => { const k = clamp((x - a) / (b - a)); return k * k * (3 - 2 * k); };
+const rnd = (i, s) => { const x = Math.sin(i * 12.9898 + s * 78.233) * 43758.5453; return x - Math.floor(x); };
+// Hladký 1D šum v rozsahu -1..1 pro chvění kamer.
+const wobble = (t, s) => { const i = Math.floor(t), f = t - i, k = f * f * (3 - 2 * f); return lerp(rnd(i, s), rnd(i + 1, s), k) * 2 - 1; };
+
+// Monotónní kubická interpolace klíčů [[čas, hodnota], ...]; nepřekmitává, takže rychlosti zůstanou věrohodné.
+function curve(keys) {
+  const n = keys.length, d = [], m = [];
+  for (let i = 0; i < n - 1; i++) d.push((keys[i + 1][1] - keys[i][1]) / (keys[i + 1][0] - keys[i][0]));
+  for (let i = 0; i < n; i++) {
+    const a = d[Math.max(0, i - 1)], b = d[Math.min(n - 2, i)];
+    m.push(a * b <= 0 ? 0 : 2 * a * b / (a + b));
+  }
+  return t => {
+    if (t <= keys[0][0]) return keys[0][1];
+    if (t >= keys[n - 1][0]) return keys[n - 1][1];
+    let i = 0;
+    while (t > keys[i + 1][0]) i++;
+    const h = keys[i + 1][0] - keys[i][0], k = (t - keys[i][0]) / h, k2 = k * k, k3 = k2 * k;
+    return (2 * k3 - 3 * k2 + 1) * keys[i][1] + (k3 - 2 * k2 + k) * h * m[i] + (3 * k2 - 2 * k3) * keys[i + 1][1] + (k3 - k2) * h * m[i + 1];
+  };
+}
+
+// Matice jsou po sloupcích jako ve WebGL.
+function matMul(a, b) {
+  const o = new Float32Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++)
+    o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+  return o;
+}
+const basisMat = (x, y, z, p) => new Float32Array([...x, 0, ...y, 0, ...z, 0, ...p, 1]);
+const viewRot = (r, u, f) => new Float32Array([r[0], u[0], -f[0], 0, r[1], u[1], -f[1], 0, r[2], u[2], -f[2], 0, 0, 0, 0, 1]);
+
+// ============================================================================
+// Let: dráhy, motory a události (čas t je v sekundách od startu)
+// ============================================================================
+const PAD_Y = 20;          // výška paty rakety na startovním stole
+const CATCH_Y = 30;        // výška paty stupně po zachycení
+const PIN_Y = 62;          // poloha nosných čepů na stupni
+const STACK_Y = 71;        // výška paty lodi nad patou stupně
+const T_MECO = 153, T_SEP = 160, T_RETURN = 300, T_LAND = 389, T_CATCH = 412;
+const returning = t => t >= T_RETURN;
+const DEG = Math.PI / 180;
+
+const ascentSpeed = curve([[0, 0], [2, 5], [10, 46], [30, 175], [62, 470], [100, 900], [153, 1560], [160, 1545], [240, 2300], [412, 5000], [520, 7300]]);
+const ascentPitch = curve([[0, 0], [9, 0.4], [20, 5], [62, 33], [100, 52], [153, 64], [240, 80], [412, 89], [520, 90]]);
+const boostVx = curve([[160, 1388], [168, 1380], [180, 1080], [215, -480], [240, -500]]);
+const boostVy = curve([[160, 677], [168, 610], [180, 560], [215, 330], [240, 90]]);
+const landVy = curve([[340, -900], [350, -800], [365, -490], [380, -370], [389, -335], [397, -48], [400, -24], [404, -9], [408, -3], [412, 0]]);
+const landVx = curve([[340, -70], [350, -60], [380, -24], [389, -14], [397, -9], [403, -5], [408, -1], [412, 0]]);
+
+// Tabulka polohy vzniklá integrací rychlosti od známého bodu dopředu nebo zpět.
+function integrate(t0, t1, p0, vx, vy) {
+  const step = 0.05 * Math.sign(t1 - t0), n = Math.round((t1 - t0) / step), xs = [p0[0]], ys = [p0[1]];
+  for (let i = 0; i < n; i++) {
+    const tm = t0 + (i + 0.5) * step;
+    xs.push(xs[i] + vx(tm) * step); ys.push(ys[i] + vy(tm) * step);
+  }
+  return t => {
+    const u = clamp((t - t0) / step, 0, n - 0.001), i = Math.floor(u), k = u - i;
+    return [lerp(xs[i], xs[i + 1], k), lerp(ys[i], ys[i + 1], k), 0];
+  };
+}
+const ascVx = t => ascentSpeed(t) * Math.sin(ascentPitch(t) * DEG);
+const ascVy = t => ascentSpeed(t) * Math.cos(ascentPitch(t) * DEG);
+const ascPos = integrate(0, 520, [0, PAD_Y], ascVx, ascVy);
+const sepPos = integrate(T_SEP, 240, ascPos(T_SEP), boostVx, boostVy);
+const landPos = integrate(T_CATCH, 340, [0, CATCH_Y], landVx, landVy);
+const flipPitch = curve([[160, 64], [162, 60], [168, -40], [173, -78], [215, -82], [240, -40]]);
+
+// Bod na ose rakety ve výšce y nad její patou.
+const along = (s, y) => [s.p[0] + Math.sin(s.a) * y, s.p[1] + Math.cos(s.a) * y, s.p[2]];
+// Stav prvního stupně: poloha paty, náklon od svislice (rad) a rychlost.
+function boosterState(t) {
+  if (t < T_SEP) return { p: ascPos(t), a: ascentPitch(t) * DEG, v: ascentSpeed(t) };
+  if (!returning(t)) return { p: sepPos(t), a: flipPitch(t) * DEG, v: Math.hypot(boostVx(t), boostVy(t)) };
+  // Při přistání náklon plyne z vodorovného zrychlení; tah motorů musí mířit proti pohybu.
+  const ax = (landVx(t + 0.6) - landVx(t - 0.6)) / 1.2;
+  const lean = t < T_LAND ? 0.07 : ax / 10 * 0.9 * (1 - smooth(406, 411, t)) - 0.035 * smooth(T_LAND, T_LAND + 3, t) * (1 - smooth(396, 399, t));
+  const sway = t > T_CATCH ? 0.004 * Math.exp(-(t - T_CATCH) * 0.35) * Math.sin((t - T_CATCH) * 2.2) : 0;
+  return { p: landPos(t), a: lean + sway, v: Math.hypot(landVx(t), landVy(t)) };
+}
+// Stav lodi: do oddělení sedí na stupni, potom se vzdaluje vlastním tahem.
+function shipState(t) {
+  if (t < T_SEP) { const b = boosterState(t); return { p: along(b, STACK_Y), a: b.a, v: b.v }; }
+  const a = ascentPitch(t) * DEG, d = STACK_Y + 3.2 * (t - T_SEP) ** 2;
+  return { p: along({ p: ascPos(t), a }, d), a, v: ascentSpeed(t) };
+}
+// Tah tří prstenců motorů stupně: vnitřní 3, střední 10, vnější 20.
+function boosterRings(t) {
+  const pulse = (a, b, up, down) => smooth(a, a + up, t) * (1 - smooth(b, b + down, t));
+  return [
+    pulse(-2.6, 214, 0.7, 1) + pulse(T_LAND, T_CATCH - 0.4, 0.5, 0.5),
+    pulse(-2.2, 154, 0.7, 0.8) + pulse(166.5, 212, 0.8, 1) + pulse(T_LAND + 0.3, 397, 0.5, 0.6),
+    pulse(-1.7, T_MECO, 0.9, 0.9)
+  ];
+}
+const shipThrust = t => smooth(157.6, 158.6, t);
+
+const EVENTS = [[-60, 'Závěrečné odpočítávání'], [-6, 'Skrápění plošiny'], [-2.6, 'Zážeh motorů'], [0.3, 'Start'], [16, 'Náklon na dráhu'], [58, 'Největší aerodynamické namáhání'],
+  [T_MECO, 'Vypnutí motorů prvního stupně'], [157.5, 'Zážeh lodi'], [T_SEP, 'Oddělení stupňů'], [166.5, 'Zpětný zážeh stupně'], [T_RETURN, 'Sestup k věži'], [T_LAND, 'Přistávací zážeh'], [397.2, 'Tři motory'], [407, 'Ramena se zavírají'], [T_CATCH, 'Stupeň zachycen']];
+
+// ============================================================================
+// Stavba modelů z trojúhelníků
+// Vrchol: poloha 3, normála 3, barva 3, materiál 3 (kovovost, drsnost, druh)
+// Druhy: 0 běžný, 1 ocel stupně, 2 plášť lodi s dlaždicemi, 3 beton, 4 vnitřek trysky, 5 světlo
+// ============================================================================
+class Geo {
+  constructor() { this.v = []; this.i = []; this.mat([0.5, 0.5, 0.5], 0, 0.7, 0); }
+  mat(color, metal, rough, kind = 0) { this.m = [...color, metal, rough, kind]; return this; }
+  vert(p, n) { this.v.push(...p, ...n, ...this.m); return this.v.length / 12 - 1; }
+  quad(a, b, c, d) {
+    const n = V.norm(V.cross(V.sub(b, a), V.sub(d, a))), k = [a, b, c, d].map(p => this.vert(p, n));
+    this.i.push(k[0], k[1], k[2], k[0], k[2], k[3]);
+  }
+  // Hranol daný středem a třemi poloosami.
+  prism(c, x, y, z) {
+    const P = (i, j, k) => [0, 1, 2].map(q => c[q] + x[q] * i + y[q] * j + z[q] * k);
+    this.quad(P(1, -1, -1), P(1, 1, -1), P(1, 1, 1), P(1, -1, 1)); this.quad(P(-1, -1, 1), P(-1, 1, 1), P(-1, 1, -1), P(-1, -1, -1));
+    this.quad(P(-1, 1, -1), P(-1, 1, 1), P(1, 1, 1), P(1, 1, -1)); this.quad(P(-1, -1, 1), P(-1, -1, -1), P(1, -1, -1), P(1, -1, 1));
+    this.quad(P(-1, -1, 1), P(1, -1, 1), P(1, 1, 1), P(-1, 1, 1)); this.quad(P(1, -1, -1), P(-1, -1, -1), P(-1, 1, -1), P(1, 1, -1));
+  }
+  box(c, s) { this.prism(c, [s[0] / 2, 0, 0], [0, s[1] / 2, 0], [0, 0, s[2] / 2]); }
+  // Nosník čtvercového průřezu mezi dvěma body.
+  beam(a, b, w, h = w) {
+    const d = V.sub(b, a), n = V.norm(d), ref = Math.abs(n[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
+    const s = V.norm(V.cross(n, ref)), u = V.cross(s, n);
+    this.prism(V.mul(V.add(a, b), 0.5), V.mul(d, 0.5), V.mul(u, h / 2), V.mul(s, w / 2));
+  }
+  // Rotační těleso kolem svislé osy; profil je seznam [poloměr, výška].
+  lathe(profile, seg = 48, at = [0, 0, 0]) {
+    for (let k = 0; k < profile.length - 1; k++) {
+      const [r0, y0] = profile[k], [r1, y1] = profile[k + 1], l = Math.hypot(r1 - r0, y1 - y0) || 1, nr = (y1 - y0) / l, ny = (r0 - r1) / l;
+      const base = this.v.length / 12;
+      for (let s = 0; s <= seg; s++) {
+        const a = s / seg * Math.PI * 2, c = Math.cos(a), q = Math.sin(a), n = [c * nr, ny, q * nr];
+        this.vert([at[0] + c * r0, at[1] + y0, at[2] + q * r0], n); this.vert([at[0] + c * r1, at[1] + y1, at[2] + q * r1], n);
+      }
+      for (let s = 0; s < seg; s++) { const j = base + s * 2; this.i.push(j, j + 1, j + 2, j + 2, j + 1, j + 3); }
+    }
+  }
+}
+
+const STEEL = [0.70, 0.71, 0.72], DARK = [0.055, 0.058, 0.062], TOWER = [0.17, 0.175, 0.18];
+
+// Jedna tryska: plášť a žhnoucí vnitřek. Číslo prstence je v červené složce barvy.
+function addEngine(g, x, z, r, h, ring, y = 0) {
+  g.mat([0.23, 0.21, 0.2], 0.9, 0.38); g.lathe([[r, -h * 0.45], [r * 0.86, -h * 0.1], [r * 0.55, h * 0.3], [r * 0.3, h * 0.55], [r * 0.5, h]], 18, [x, y, z]);
+  g.mat([ring, 0, 0], 0.2, 0.8, 4); g.lathe([[r * 0.95, -h * 0.44], [r * 0.8, -h * 0.1], [r * 0.5, h * 0.3], [0, h * 0.5]], 18, [x, y, z]);
+}
+
+// Prstence motorů stupně: počet, poloměr v metrech a poloměr v grafice přenosu.
+const RINGS = [{ n: 3, r: 0.95, hud: 17 }, { n: 10, r: 2.35, hud: 42 }, { n: 20, r: 3.95, hud: 69 }];
+const ENGINES = RINGS.reduce((sum, e) => sum + e.n, 0);
+
+function buildBooster() {
+  const g = new Geo();
+  g.mat(STEEL, 1, 0.3, 1); g.lathe([[4.55, 1.2], [4.5, 1.6], [4.5, 68]], 96);
+  g.mat(DARK, 0.4, 0.7); g.lathe([[4.5, 1.2], [0, 2.2]], 48);
+  // Prstenec pro zážeh při oddělení: žebra s průduchy.
+  g.mat([0.2, 0.2, 0.21], 0.8, 0.5); g.lathe([[4.5, 68], [4.62, 68.1], [4.62, 68.7], [4.3, 68.7]], 64); g.lathe([[4.3, 70.5], [4.6, 70.5], [4.6, 71], [0, 71.2]], 64);
+  for (let i = 0; i < 36; i++) { const a = i / 36 * Math.PI * 2, c = Math.cos(a), s = Math.sin(a); g.beam([c * 4.4, 68.6, s * 4.4], [c * 4.4, 70.6, s * 4.4], 0.32); }
+  g.lathe([[3.6, 68.6], [3.6, 70.6]], 32);
+  // Podélné aerodynamické kryty tlakových nádob a potrubí.
+  g.mat([0.52, 0.53, 0.54], 1, 0.4);
+  for (const a of [0.5, 2.1, 3.64, 5.24]) {
+    const c = Math.cos(a), s = Math.sin(a);
+    g.prism([c * 4.7, 12, s * 4.7], [c * 0.42, 0, s * 0.42], [0, 10, 0], [-s * 0.75, 0, c * 0.75]);
+    g.prism([c * 4.6, 42, s * 4.6], [c * 0.16, 0, s * 0.16], [0, 20, 0], [-s * 0.2, 0, c * 0.2]);
+  }
+  // Mřížková kormidla a nosné čepy pod nimi.
+  for (const a of [0.62, 2.52, 3.76, 5.66]) {
+    const c = Math.cos(a), s = Math.sin(a), at = (r, w, y) => [c * r - s * w, y, s * r + c * w];
+    g.mat([0.2, 0.195, 0.19], 0.85, 0.5);
+    for (let i = 0; i <= 8; i++) { const w = -2.6 + i * 0.65, cut = Math.abs(w) > 2.2 ? 0.8 : 0; g.beam(at(5.7 + cut, w, 64.6), at(10.4 - cut, w, 64.6), i % 8 ? 0.07 : 0.16, 0.95); }
+    for (let i = 0; i <= 7; i++) { const r = 5.7 + i * 0.671, w = i % 7 ? 2.6 : 1.9; g.beam(at(r, -w, 64.6), at(r, w, 64.6), i % 7 ? 0.07 : 0.16, 0.95); }
+    g.beam(at(4.2, 0, 64.6), at(6, 0, 64.6), 0.9);
+  }
+  g.mat([0.35, 0.35, 0.36], 0.9, 0.4);
+  for (const s of [-1, 1]) g.beam([0, PIN_Y, s * 4.3], [0, PIN_Y, s * 5.9], 0.6);
+  RINGS.forEach(({ n, r }, ring) => {
+    for (let i = 0; i < n; i++) { const a = (i + 0.5) / n * Math.PI * 2; addEngine(g, Math.cos(a) * r, Math.sin(a) * r, 0.56, 2.2, ring); }
+  });
+  return g;
+}
+
+function buildShip() {
+  const g = new Geo(), nose = [];
+  g.mat(STEEL, 1, 0.28, 2); g.lathe([[4.5, 0], [4.5, 37]], 96);
+  for (let i = 0; i <= 26; i++) { const k = i / 26; nose.push([4.5 * Math.pow(Math.max(0, 1 - Math.pow(k, 1.9)), 0.66), 37 + 15 * k]); }
+  g.lathe(nose, 96);
+  // Klapky leží v rovině kolmé na návětrnou stranu.
+  const ax = [0.6, 0, 0.8], nn = [0.8, 0, -0.6];
+  const flap = (sg, pts) => {
+    const P = (q, o) => [ax[0] * q[0] * sg + nn[0] * o, q[1], ax[2] * q[0] * sg + nn[2] * o];
+    g.mat([0.045, 0.045, 0.05], 0.05, 0.55); g.quad(...pts.map(q => P(q, 0.32)));
+    g.mat(STEEL, 1, 0.35); g.quad(...pts.map(q => P(q, -0.18)));
+    g.mat([0.1, 0.1, 0.1], 0.3, 0.6); pts.forEach((q, i) => { const w = pts[(i + 1) % pts.length]; g.quad(P(q, 0.32), P(w, 0.32), P(w, -0.18), P(q, -0.18)); });
+  };
+  for (const s of [-1, 1]) { flap(s, [[4.3, 1], [8.3, 1.4], [8.1, 8], [4.3, 13.5]]); flap(s, [[3.9, 38.5], [6.9, 39.6], [6.1, 43.6], [2.9, 46.2]]); }
+  g.mat(DARK, 0.4, 0.7); g.lathe([[4.45, 1.5], [0, 2]], 48);
+  for (let i = 0; i < 3; i++) { const a = i / 3 * Math.PI * 2; addEngine(g, Math.cos(a) * 1.1, Math.sin(a) * 1.1, 0.6, 2, 0, 1); addEngine(g, Math.cos(a + 1.05) * 3, Math.sin(a + 1.05) * 3, 1.15, 2.8, 0, 1.1); }
+  return g;
+}
+
+// Příhradová věž se středem v bodě (cx, cz).
+function addTower(g, cx, cz, top) {
+  const h = 6, corners = [[-h, -h], [h, -h], [h, h], [-h, h]], step = 11.6, floors = Math.round(top / step);
+  g.mat(TOWER, 0.3, 0.6);
+  corners.forEach(([x, z], i) => {
+    const [x2, z2] = corners[(i + 1) % 4], P = (a, b, y) => [cx + a, y, cz + b];
+    g.beam(P(x, z, 0), P(x, z, top), 1.35);
+    for (let f = 0; f < floors; f++) {
+      const y = f * step;
+      g.beam(P(x, z, y + step), P(x2, z2, y + step), 0.75);
+      g.beam(P(x, z, y), P((x + x2) / 2, (z + z2) / 2, y + step), 0.5); g.beam(P(x2, z2, y), P((x + x2) / 2, (z + z2) / 2, y + step), 0.5);
+    }
+  });
+  // Vnitřek: výtahová šachta, potrubí, plošiny a zábradlí.
+  g.mat([0.11, 0.115, 0.12], 0.1, 0.8); g.box([cx - 1.5, top / 2, cz - 1], [4, top, 4]);
+  g.mat([0.5, 0.51, 0.52], 0.6, 0.4); for (const [x, z] of [[3, 3.6], [3.9, 3.6], [1.8, 4], [-4, 4.2]]) g.beam([cx + x, 0, cz + z], [cx + x, top - 6, cz + z], 0.45);
+  g.mat([0.13, 0.135, 0.14], 0.2, 0.8);
+  for (let f = 1; f <= floors; f++) g.box([cx, f * step, cz], [11, 0.22, 11]);
+  g.mat(TOWER, 0.3, 0.6); g.box([cx, top + 1, cz], [14, 1.6, 14]); g.box([cx - 1, top + 4, cz], [6, 5, 6]);
+  g.beam([cx, top + 6, cz], [cx, top + 17, cz], 0.35);
+  g.mat([1, 0.12, 0.06], 0, 1, 5); g.box([cx, top + 17, cz], [0.7, 0.7, 0.7]);
+}
+
+function buildSite() {
+  const g = new Geo();
+  addTower(g, -24, 0, 139); addTower(g, -210, -330, 139);
+  // Startovní stůl: šest nohou, prstenec a pevné vybavení kolem.
+  g.mat([0.3, 0.3, 0.3], 0.1, 0.85, 3);
+  for (let i = 0; i < 6; i++) { const a = (i + 0.5) / 6 * Math.PI * 2, c = Math.cos(a) * 8.6, s = Math.sin(a) * 8.6; g.lathe([[1.25, 0], [1.25, 16]], 16, [c, 0, s]); }
+  g.mat([0.21, 0.21, 0.215], 0.5, 0.6); g.lathe([[5.6, 15.6], [10.6, 15.6], [10.9, 16.2], [10.9, 18.6], [10.2, 19.2], [5.6, 19.2], [5.6, 15.6]], 48);
+  for (let i = 0; i < 20; i++) { const a = i / 20 * Math.PI * 2; g.box([Math.cos(a) * 5.3, 19.7, Math.sin(a) * 5.3], [0.7, 1.3, 0.7]); }
+  g.mat([0.42, 0.43, 0.44], 0.7, 0.4); for (let i = 0; i < 5; i++) g.beam([-18, 9 + i * 1.3, -4 + i * 1.8], [-9, 16.6, -4 + i * 1.8], 0.5);
+  g.mat([0.26, 0.27, 0.28], 0.2, 0.7); g.box([-13, 7, -15], [8, 14, 6]); g.box([16, 2.5, -24], [10, 5, 7]);
+  // Tanková farma za věží.
+  for (let i = 0; i < 9; i++) {
+    const x = -165 + (i % 5) * 17, z = -105 - Math.floor(i / 5) * 20;
+    g.mat(i % 4 === 2 ? [0.5, 0.51, 0.53] : [0.76, 0.77, 0.77], i % 4 === 2 ? 0.8 : 0, 0.5);
+    g.lathe([[6, 0], [6, 27], [5.2, 29], [3, 30.4], [0, 31]], 32, [x, 0, z]);
+    g.mat(TOWER, 0.3, 0.6); g.beam([x + 6.4, 0, z], [x + 6.4, 31, z], 0.4);
+  }
+  g.mat([0.45, 0.46, 0.47], 0.6, 0.45); for (let i = 0; i < 5; i++) { g.beam([-160, 2 + i * 0.5, -88 + i], [-30, 2 + i * 0.5, -88 + i], 0.45); g.beam([-30 + i, 2 + i * 0.5, -88], [-30 + i, 2 + i * 0.5, -8], 0.45); }
+  // Stožáry s osvětlením a hromosvody.
+  for (const [x, z] of [[70, -85], [-95, 78], [85, 70], [-100, -60]]) {
+    g.mat([0.4, 0.41, 0.42], 0.6, 0.5); g.beam([x, 0, z], [x, 38, z], 0.6); g.box([x, 38, z], [4, 1.6, 1]);
+    g.mat([1, 0.95, 0.85], 0, 1, 5); g.box([x, 38, z + 0.55], [3.6, 1.1, 0.1]);
+  }
+  // Ochranný val, provozní budovy a vzdálená montážní hala.
+  g.mat([0.36, 0.33, 0.28], 0, 0.95, 3); g.prism([-125, 3, -78], [58, 0, 0], [0, 4, 0], [0, 0, 3]);
+  for (let i = 0; i < 16; i++) {
+    const s = 0.45 + rnd(i, 3) * 0.25; g.mat([s, s, s * 0.97], 0, 0.8, 3);
+    g.box([-190 - rnd(i, 1) * 260, 3.5, 60 - rnd(i, 2) * 260], [12 + rnd(i, 4) * 26, 7 + rnd(i, 5) * 4, 10 + rnd(i, 6) * 14]);
+  }
+  g.mat([0.62, 0.63, 0.64], 0, 0.8); g.box([-2600, 45, -700], [120, 90, 70]); g.box([-2720, 40, -640], [90, 80, 60]); g.box([-2480, 20, -780], [220, 40, 90]);
+  return g;
+}
+
+// Zachytávací rameno; počátek je v čepu u věže, rameno míří na +x, side určuje vnitřní stranu.
+function buildArm(side) {
+  const g = new Geo(), L = 34, z = side * 0.6; g.mat([0.14, 0.145, 0.15], 0.35, 0.55);
+  for (const y of [-0.5, -5]) for (const w of [-0.9, 0.9]) g.beam([0, y, z + w], [L, y * (y < -1 ? 0.75 : 1), z + w], 0.6);
+  for (let i = 0; i < 12; i++) {
+    const a = i / 12 * L, b = (i + 1) / 12 * L;
+    for (const w of [-0.9, 0.9]) { g.beam([a, i % 2 ? -0.5 : -4.6, z + w], [b, i % 2 ? -4.2 : -0.5, z + w], 0.34); g.beam([a, -0.5, z + w], [a, -4.6, z + w], 0.26); }
+    g.beam([a, -0.5, z - 0.9], [b, -0.5, z + 0.9], 0.22);
+  }
+  // Nosná lišta, na kterou dosednou čepy stupně.
+  g.mat([0.32, 0.32, 0.33], 0.7, 0.4); g.box([21, -0.25, side * -0.35], [23, 0.5, 1.1]);
+  g.mat(DARK, 0.1, 0.9); g.box([21, -1.4, side * -0.6], [23, 1.2, 0.35]);
+  g.mat(TOWER, 0.3, 0.6); g.beam([0, 0.6, 0], [0, -6.4, 0], 2);
+  return g;
+}
+function buildCarriage() {
+  const g = new Geo(); g.mat([0.12, 0.125, 0.13], 0.3, 0.6);
+  g.box([-17.2, 0.6, 0], [1.6, 1.4, 15]); g.box([-17.2, -6.2, 0], [1.6, 1.4, 15]);
+  for (const z of [-7, 0, 7]) g.beam([-17.2, 0.6, z], [-17.2, -6.2, z], 1.1);
+  return g;
+}
+// Odpojovací rameno pro plnění lodi.
+function buildQd() {
+  const g = new Geo(); g.mat([0.2, 0.205, 0.21], 0.3, 0.6);
+  for (const y of [0, 3.6]) for (const z of [-1.5, 1.5]) g.beam([0, y, z], [12, y, z], 0.45);
+  for (let i = 0; i < 5; i++) for (const z of [-1.5, 1.5]) g.beam([i * 2.4, i % 2 ? 0 : 3.6, z], [i * 2.4 + 2.4, i % 2 ? 3.6 : 0, z], 0.28);
+  g.mat([0.3, 0.3, 0.31], 0.5, 0.5); g.box([12.3, 1.8, 0], [1.4, 4.6, 3.6]);
+  return g;
+}
+
+// ============================================================================
+// Shadery
+// ============================================================================
+const COMMON = `#version 300 es
+precision highp float; precision highp int; precision highp sampler2DShadow;
+const float PI=3.14159265;
+float h11(float p){p=fract(p*.1031);p*=p+33.33;p*=p+p;return fract(p);}
+float h21(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+float h31(vec3 p){p=fract(p*.1031);p+=dot(p,p.zyx+31.32);return fract((p.x+p.y)*p.z);}
+float n2(vec2 p){vec2 i=floor(p),f=p-i;f=f*f*(3.-2.*f);return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y);}
+float n3(vec3 p){vec3 i=floor(p),f=p-i;f=f*f*(3.-2.*f);
+ return mix(mix(mix(h31(i),h31(i+vec3(1,0,0)),f.x),mix(h31(i+vec3(0,1,0)),h31(i+vec3(1,1,0)),f.x),f.y),
+  mix(mix(h31(i+vec3(0,0,1)),h31(i+vec3(1,0,1)),f.x),mix(h31(i+vec3(0,1,1)),h31(i+vec3(1,1,1)),f.x),f.y),f.z);}
+float fbm(vec2 p,int o){float s=0.,a=.5;for(int i=0;i<o;i++){s+=a*n2(p);p=mat2(1.6,1.2,-1.2,1.6)*p+7.3;a*=.5;}return s;}
+// Převod hodnoty z hloubkové textury na vzdálenost podél osy kamery (nf = blízká a vzdálená rovina).
+float lin(float z,vec2 nf){return 2.*nf.x*nf.y/(nf.y+nf.x-(z*2.-1.)*(nf.y-nf.x));}
+vec2 envUv(vec3 d){return vec2(atan(d.z,d.x)/(2.*PI)+.5,acos(clamp(d.y,-1.,1.))/PI);}
+`;
+const LIGHTING = `
+uniform vec3 uSun,uSunCol,uGlowPos,uGlowCol; uniform mat4 uShadowMat; uniform sampler2DShadow uShadow;
+float shadowAt(vec3 rel,vec3 n){
+ vec4 q=uShadowMat*vec4(rel+n*.35,1.);vec3 s=q.xyz*.5+.5;
+ if(any(lessThan(s.xy,vec2(.002)))||any(greaterThan(s.xy,vec2(.998)))||s.z<0.)return 1.;
+ s.z=min(s.z,.9999)-.0006;float a=0.;
+ for(int i=0;i<9;i++)a+=texture(uShadow,s+vec3(vec2(i%3-1,i/3-1)/2048.,0.));
+ return a/9.;}
+vec3 glowAt(vec3 rel,vec3 n){vec3 l=uGlowPos-rel;float d2=dot(l,l);return uGlowCol*(.10+.90*max(0.,dot(n,l/sqrt(d2))))/(d2+400.);}
+`;
+const QUAD_VS = `#version 300 es
+out vec2 vUv;void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);vUv=p;gl_Position=vec4(p*2.-1.,0.,1.);}`;
+
+// Obloha, mraky, moře i terén v jednom průchodu; zakřivení Země je počítáno numericky stabilní kvadratickou rovnicí.
+const SKY_FS = COMMON + LIGHTING + `
+in vec2 vUv;out vec4 o;
+uniform bool uEnvMode;uniform vec3 uCam,uR,uU,uF;uniform vec2 uTan;uniform vec2 uNF;uniform float uTime;
+const float RE=6371000.;const vec3 BR=vec3(5.8,13.5,33.1)*1e-6;const float BM=6.5e-6;
+float hAt(float s,float dy){return uCam.y+dy*s+(1.-dy*dy)*s*s/(2.*RE);}
+// Vzdálenost k hladině v dané výšce, nebo -1.
+float level(float dy,float hc){float c=uCam.y-hc,a=(1.-dy*dy)/(2.*RE),q=dy*dy-4.*a*c;if(q<0.)return -1.;
+ if(c>0.)return dy<0.?2.*c/(-dy+sqrt(q)):-1.;return 2.*c/(-dy-sqrt(q));}
+vec3 atmo(vec3 d,float s1,out vec3 T){
+ float mu=dot(d,uSun),pr=.0597*(1.+mu*mu),g=.78,pm=.1194*(1.-g*g)*(1.+mu*mu)/((2.+g*g)*pow(1.+g*g-2.*g*mu,1.5));
+ vec3 L=vec3(0.),od=vec3(0.);float am=1./(uSun.y+.05),prev=0.;float pw=uCam.y>15000.?1.:2.2;
+ for(int i=1;i<=16;i++){float s=s1*pow(float(i)/16.,pw),ds=s-prev,h=max(0.,hAt((s+prev)*.5,d.y));prev=s;
+  float dr=exp(-h/8000.),dm=exp(-h/1300.);vec3 e=BR*dr+BM*1.1*dm;
+  vec3 ts=exp(-(BR*dr*8000.+BM*1.1*dm*1300.)*am);vec3 st=exp(-od-e*ds*.5);
+  L+=st*ds*((BR*dr*pr+BM*dm*pm)*ts+(BR*dr+BM*dm)*.022*(.4+.6*ts));od+=e*ds;}
+ T=exp(-od);return L*22.*vec3(1.05,.955,1.03);}
+vec3 sunAt(float h){float am=1./(uSun.y+.05);return 22.*exp(-(BR*8000.*exp(-h/8000.)+BM*1.1*1300.*exp(-h/1300.))*am);}
+float cloudD(vec2 p){float c=fbm(p/5200.+vec2(3.1,9.7),6);float m=fbm(p/42000.+vec2(5.2,1.3),3);return smoothstep(.50,.86,c+(m-.45)*.95);}
+vec3 ground(vec3 d,float s){
+ vec2 p=uCam.xz+d.xz*s;float px=s*.0012/max(.03,-d.y);vec3 rel=d*s;
+ float big=smoothstep(3000.,30000.,abs(p.y));
+ float coast=560.+140.*(fbm(vec2(p.y/700.,2.),3)-.5)+18000.*(fbm(vec2(p.y/60000.,8.),4)-.47)*big;
+ float land=smoothstep(6.,-6.,(p.x-coast)/max(1.,px*.2));
+ float wetN=fbm(p/1700.+4.,5)-.10*smoothstep(900.,200.,length(p));
+ float wet=smoothstep(.55,.58,wetN);
+ float f1=fbm(p/90.,5),f2=px<3.?fbm(p/3.5,4):.47,f3=fbm(p/6000.,5);
+ vec3 scrub=mix(vec3(.085,.09,.055),vec3(.185,.17,.115),smoothstep(.35,.65,f1*.6+f2*.4));
+ vec3 sand=vec3(.40,.35,.27)*(.75+.5*f2);
+ vec3 al=mix(scrub,sand,smoothstep(.46,.68,f1+(wetN-.5)*.8+(f2-.47)*.35));
+ al=mix(al,mix(vec3(.09,.12,.05),vec3(.25,.22,.14),f3),smoothstep(4000.,20000.,s)*.6);
+ al=mix(al,sand*1.1,smoothstep(coast-95.,coast-45.,p.x));
+ // Betonová plocha, spáry, cesty a očouzené okolí stolu.
+ vec2 q=abs(p-vec2(-30.,-14.))-vec2(118.,88.);float pad=smoothstep(1.5,-1.5,max(q.x,q.y)+(f2-.5)*3.);
+ float road=smoothstep(1.,-1.,abs(p.y-112.-6.*sin(p.x/240.))-5.)*step(p.x,250.);road=max(road,smoothstep(1.,-1.,abs(p.x+100.)-4.5)*step(p.y,112.)*step(-420.,p.y));
+ vec3 conc=vec3(.33,.325,.31)*(.72+.3*f1+.28*f2);
+ if(px<.6){vec2 j=abs(fract(p/9.)-.5);conc*=1.-.3*smoothstep(.485,.497,max(j.x,j.y));}
+ conc*=mix(.42,1.,smoothstep(8.,62.,length(p)+(f1-.5)*40.));
+ al=mix(al,vec3(.13,.13,.13)*(.8+.4*f2),road);al=mix(al,conc,pad);wet*=(1.-pad)*(1.-road);
+ float sh=uEnvMode?1.:shadowAt(rel,vec3(0,1,0));
+ vec3 sc=sunAt(0.),amb=vec3(.55,.78,1.25)*.95;
+ vec3 bump=normalize(vec3((f2-.47)*.5,1.,(f1-.47)*.5));
+ vec3 lit=al/PI*(sc*max(0.,dot(bump,uSun))*sh+amb*PI*.8)+al*glowAt(rel,vec3(0,1,0));
+ // Voda: Fresnelův odraz oblohy, sluneční odlesky a příboj.
+ float isW=max(1.-land,wet);
+ if(isW>.001){
+  float w=1.-land,am=mix(.012,.075,w);float fade=1./(1.+px*.12);
+  vec2 wv=vec2(n2(p*.35+uTime*vec2(.7,.2))+n2(p*.13-uTime*vec2(.2,.35))-1.,n2(p*.33+uTime*vec2(.3,.6)+40.)+n2(p*.11+uTime*.2+9.)-1.);
+  vec3 n=normalize(vec3(wv.x*am*fade*2.,1.,wv.y*am*fade*2.));vec3 r=reflect(d,n);r.y=abs(r.y);
+  float fr=.02+.98*pow(1.-clamp(dot(-d,n),0.,1.),5.);fr=min(fr,mix(.55,.42,w));
+  vec3 sk=mix(vec3(1.55,1.9,2.25),vec3(.4,.75,1.5),pow(r.y,.45));
+  float rough=mix(.0025,.02,w)+.01*(1.-fade);vec3 hv=normalize(uSun-d);float nh=max(0.,dot(n,hv));float dd=nh*nh*(rough-1.)+1.;
+  vec3 wc=mix(vec3(.13,.12,.09),mix(vec3(.05,.12,.13),vec3(.012,.045,.075),smoothstep(0.,1800.,p.x-coast)),w)*1.7*(.35+.65*sh);
+  wc=wc*(1.-fr)+sk*fr+sc*sh*min(rough/(PI*dd*dd),60.)*fr*.6;
+  float dc=p.x-coast;float surf=smoothstep(.55,.75,n2(vec2(dc/11.+uTime*.25,p.y/70.))*.7+n2(p/4.)*.4)*smoothstep(95.,0.,dc)*w;
+  wc=mix(wc,vec3(3.4),surf*.75);lit=mix(lit,wc,isW);}
+ return lit;}
+void main(){
+ vec3 d;if(uEnvMode){float a=(vUv.x-.5)*2.*PI,b=vUv.y*PI;d=vec3(cos(a)*sin(b),cos(b),sin(a)*sin(b));}
+ else d=normalize(uF+uR*(vUv.x*2.-1.)*uTan.x+uU*(vUv.y*2.-1.)*uTan.y);
+ float sg=level(d.y,0.),top=uCam.y>90000.?1e6:level(d.y,90000.);vec3 T;float dep=1.;vec3 c;
+ if(sg>0.){c=ground(d,sg);vec3 L=atmo(d,sg,T);c=c*T+L;
+  float vz=uEnvMode?1.:sg*dot(d,uF);dep=clamp((uNF.y+uNF.x-2.*uNF.x*uNF.y/vz)/(uNF.y-uNF.x)*.5+.5,0.,1.);}
+ else{c=atmo(d,top>0.?top:1e6,T);
+  float mu=dot(d,uSun);if(!uEnvMode)c+=T*(smoothstep(.99994,.99997,mu)*1500.+pow(max(mu,0.),1800.)*8.);}
+ // Vysoká řasa a níže roztroušená kupovitá oblačnost.
+ float sc=level(d.y,9500.);if(sc>0.&&(sg<0.||sc<sg)&&uCam.y<9000.&&sc<220000.){vec2 p=uCam.xz+d.xz*sc;
+  float k=fbm(vec2(p.x*.6+p.y*.5,p.y-p.x*.3)/vec2(26000.,6500.)+fbm(p/9000.,3),5);k+=.12*(fbm(vec2(p.x+p.y*.7,p.y-p.x*.4)/vec2(4200.,900.),4)-.5);float a=smoothstep(.62,1.1,k)*.46*smoothstep(.36,.66,fbm(p/21000.+3.,3))*smoothstep(220000.,60000.,sc);
+  vec3 t2,L=atmo(d,sc,t2);float mu=dot(d,uSun);c=mix(c,sunAt(9500.)*(.19+.1*pow(max(mu,0.),6.))*t2+L,a);}
+ sc=level(d.y,1900.);if(sc>0.&&(sg<0.||sc<sg)&&sc<900000.){vec2 p=uCam.xz+d.xz*sc;float a=cloudD(p)*smoothstep(150.,900.,abs(uCam.y-1900.))*(uCam.y<1900.?smoothstep(70000.,25000.,sc)*.8:.95);
+  if(a>.003){float lit=clamp(1.-(cloudD(p+uSun.xz*900.)-a*.6)*.9,.25,1.);vec3 t2,L=atmo(d,sc,t2);float mu=dot(d,uSun);
+   vec3 cc=sunAt(2000.)*(uCam.y<1900.?.12+.1*pow(max(mu,0.),4.):.23)*lit+vec3(.7,1.05,1.75)*.62;c=mix(c,cc*t2+L,a);}}
+ gl_FragDepth=dep;o=vec4(min(c,vec3(uEnvMode?40.:400.)),1.);}`;
+
+const MESH_VS = `#version 300 es
+layout(location=0)in vec3 aP;layout(location=1)in vec3 aN;layout(location=2)in vec3 aC;layout(location=3)in vec3 aM;
+uniform mat4 uModel,uVP;out vec3 vRel,vN,vObj,vC,vON;flat out vec3 vM;
+void main(){vec4 w=uModel*vec4(aP,1.);vRel=w.xyz;vN=mat3(uModel)*aN;vON=aN;vObj=aP;vC=aC;vM=aM;gl_Position=uVP*w;}`;
+const MESH_FS = COMMON + LIGHTING + `
+in vec3 vRel,vN,vObj,vC,vON;flat in vec3 vM;out vec4 o;
+uniform sampler2D uEnv;uniform mat4 uModel;uniform vec3 uRings;uniform float uFrost,uSoot,uFog,uTime;
+void main(){
+ vec3 v=normalize(-vRel),on=normalize(vON),al=vC;float met=vM.x,ro=vM.y;int k=int(vM.z+.5);
+ vec3 n;float ang=atan(vObj.z,vObj.x),dist=length(vRel);float fw=max(length(fwidth(vObj)),.0005);
+ vec3 em=vec3(0.);bool steel=k==1;
+ if(k==2){
+  // Hranice tepelného štítu na lodi je mírně zubatá podle řad dlaždic.
+  float side=dot(normalize(vObj.xz+1e-5),vec2(.8,-.6));
+  if(side>-.04+.03*step(.5,fract(vObj.y*.9))&&vObj.y>.6){
+   vec2 q=vec2(ang*4.5,vObj.y)/.33;vec2 r=vec2(1.,1.732),a=mod(q,r)-r*.5,b=mod(q-r*.5,r)-r*.5;vec2 g=dot(a,a)<dot(b,b)?a:b;vec2 id=q-g;
+   vec2 ag=abs(g);float e=.5-max(ag.x,dot(ag,vec2(.5,.866)));float vis=smoothstep(.25,.05,fw);
+   float hh=h21(floor(id*4.+.5));al=vec3(.026,.027,.03)*(.75+.55*hh*vis);al*=1.-.65*smoothstep(.05,.01,e)*vis;met=0.;ro=.5+.16*hh;
+   if(hh>.994)al=vec3(.3);
+  }else steel=true;}
+ if(steel){
+  // Svary prstenců, jemné zvlnění plechů a rozdílný lesk jednotlivých pásů.
+  float ry=vObj.y/1.83,id=floor(ry),f=abs(fract(ry)-.5);float seam=smoothstep(.5-max(.018,fw*.6),.5,f)*min(1.,.05/fw);
+  float pn=floor(ang*3./(2.*PI)+h11(id)*3.);float hh=h21(vec2(id,pn));
+  float wob=n2(vec2(ang*9.,vObj.y*.9))-.5,wo2=n2(vec2(ang*26.,vObj.y*2.6)+9.)-.5;float w=smoothstep(.6,.05,fw);
+  vec3 tg=normalize(vec3(-on.z,0.,on.x)+1e-5);on=normalize(on+tg*(wob*.05+wo2*.022)*w+vec3(0,1,0)*((fract(ry)-.5)*.035+wo2*.02)*w);
+  ro+=.12*(hh-.5)+.05*wob;al*=.9+.14*hh;al*=1.-.4*seam;
+  float str=n2(vec2(ang*30.,vObj.y*.12));al*=.93+.1*str;
+  // Jinovatka na studených nádržích; pásy odpovídají hladinám paliva.
+  float top=k==1?66.:33.,band=smoothstep(3.,6.,vObj.y)*smoothstep(top,top-4.,vObj.y)*(k==1?1.-.8*smoothstep(1.4,.6,abs(vObj.y-31.)):1.-.8*smoothstep(1.2,.5,abs(vObj.y-15.)));
+  float fr=clamp(uFrost*band*(.42+.75*n2(vec2(ang*14.,vObj.y*.45))+.25*str-.15*seam),0.,.88);
+  al=mix(al,vec3(.80,.83,.86),fr);met=mix(met,0.,fr);ro=mix(ro,.8,fr);
+  // Saze po průletu atmosférou a vlastním plamenem.
+  if(k==1){float so=uSoot*clamp(smoothstep(40.,0.,vObj.y)*1.1+.18+.5*(fbm(vec2(ang*5.,vObj.y*.11),4)-.5),0.,.9);al=mix(al,vec3(.10,.085,.075),so);met=mix(met,.2,so);ro=mix(ro,.72,so);}
+ }
+ if(k==0||k==3){float g=fbm(vObj.xy*.35+vObj.z*.31,4);al*=.72+.56*g;ro=clamp(ro+.2*(g-.5),.1,1.);}
+ if(k==4){float r=vC.r<.5?uRings.x:vC.r<1.5?uRings.y:uRings.z;em=vec3(1.,.62,.38)*34.*r;al=vec3(.12);}
+ if(k==5){em=vC*(vC.g<.3?26.*step(.5,fract(uTime*.7)):7.);}
+ n=normalize(mat3(uModel)*on);if(dot(n,v)<0.)n=-n;
+ vec3 F0=mix(vec3(.04),al,met);float nv=max(.02,dot(n,v)),nl=max(0.,dot(n,uSun));
+ vec3 F=F0+(max(vec3(1.-ro),F0)-F0)*pow(1.-nv,5.);
+ vec3 r=reflect(-v,n);vec3 spec=textureLod(uEnv,envUv(r),ro*6.5).rgb;
+ vec3 dif=textureLod(uEnv,envUv(normalize(n+vec3(0,.25,0))),6.).rgb;
+ float sh=nl>0.?shadowAt(vRel,n):0.;
+ vec3 hv=normalize(v+uSun);float a=ro*ro,nh=max(0.,dot(n,hv)),q=nh*nh*(a*a-1.)+1.,D=a*a/(PI*q*q),G=.25/mix(nl*nv+.02,1.,a*.5);
+ vec3 c=(al*(1.-met)/PI+F*D*G)*uSunCol*nl*sh+al*(1.-met)*dif+spec*F;
+ vec3 gl=glowAt(vRel,n);c+=(al*(1.-met)+F*.6)*gl+em;
+ float fog=1.-exp(-dist*uFog);vec3 fd=normalize(vec3(vRel.x,max(.02*dist,vRel.y),vRel.z));c=mix(c,textureLod(uEnv,envUv(fd),2.5).rgb,fog);
+ o=vec4(c,1.);}`;
+const SHADOW_FS = `#version 300 es
+precision mediump float;void main(){}`;
+
+// Kouř a pára: natočené částice s odhadem normály z šumu a stíněním spočteným na CPU.
+const SMOKE_VS = `#version 300 es
+layout(location=0)in vec4 aA;layout(location=1)in vec4 aB;uniform mat4 uVP;uniform vec3 uR,uU,uF;
+out vec2 vP;out vec3 vRel;out float vZ;flat out vec4 vB;flat out float vS;
+void main(){vec2 c=vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.;vP=c;vB=aB;vS=aA.w;vRel=aA.xyz+(uR*c.x+uU*c.y)*aA.w;vZ=dot(aA.xyz,uF);gl_Position=uVP*vec4(vRel,1.);}`;
+const SMOKE_FS = COMMON + `
+in vec2 vP;in vec3 vRel;in float vZ;flat in vec4 vB;flat in float vS;out vec4 o;
+uniform sampler2D uNoise,uDepth,uEnv;uniform vec3 uR,uU,uF,uSun,uSunCol,uGlowPos,uGlowCol;uniform vec2 uNF;uniform float uTime,uFog;
+void main(){
+ float r2=dot(vP,vP);if(r2>1.)discard;
+ float sd=vB.x*6.283,cs=cos(sd),sn=sin(sd);vec2 q=mat2(cs,sn,-sn,cs)*vP;vec2 of=vec2(fract(vB.x*17.3),fract(vB.x*41.7));
+ vec4 a=texture(uNoise,q*.21+of),b=texture(uNoise,q*.55+of.yx+uTime*.004);
+ float e=(a.r*.68+b.r*.32);float den=smoothstep(.02,.55,(1.-sqrt(r2))*1.15+(e-.55)*1.25)*smoothstep(1.,.72,r2);
+ float z0=texelFetch(uDepth,ivec2(gl_FragCoord.xy*2.),0).r;float sz=lin(z0,uNF);
+ float soft=clamp((sz-vZ)/(vS*.45)+.5,0.,1.)*smoothstep(1.,1.+vS*.7,vZ);
+ float al=den*vB.y*soft;if(al<.003)discard;
+ vec2 gn=(a.gb-.5)*1.5+(b.gb-.5)*.9;gn=mat2(cs,-sn,sn,cs)*gn;vec2 xy=vP*.75+gn;
+ vec3 n=normalize(uR*xy.x+uU*xy.y-uF*sqrt(max(.08,1.-min(r2,1.))));
+ float nl=dot(n,uSun),mu=dot(normalize(vRel),uSun);
+ vec3 base=mix(vec3(.93,.94,.95),vec3(.66,.58,.48),vB.w);
+ float li=vB.z*(.10+.62*clamp(nl*.85+.25,0.,1.))*(.45+.75*e);
+ vec3 c=base/PI*uSunCol*li*(1.+1.3*pow(max(mu,0.),5.)*(1.-den*.6));
+ c+=base*textureLod(uEnv,envUv(normalize(n+vec3(0,.7,0))),6.).rgb*(.20+.42*vB.z)*(.5+.6*e);
+ vec3 l=uGlowPos-vRel;float d2=dot(l,l);c+=base*uGlowCol*(.24+.6*max(0.,dot(n,l/sqrt(d2))))/(d2+300.)*(.25+1.1*e*e)*exp(-sqrt(d2)*.012);
+ float fog=1.-exp(-length(vRel)*uFog);vec3 fd=normalize(vec3(vRel.x,max(.02*vZ,vRel.y),vRel.z));c=mix(c,textureLod(uEnv,envUv(fd),2.5).rgb,fog);
+ o=vec4(c*al,al);}`;
+
+// Plamen: průchod paprsku objemem v souřadnicích rakety. Tvar závisí na tlaku okolí.
+const PLUME_VS = `#version 300 es
+uniform mat4 uModel,uVP;uniform vec3 uBox;out vec3 vL;out vec3 vRel;
+void main(){int f=gl_VertexID/6,k=gl_VertexID%6;vec2 q=vec2((k==1||k==2||k==4)?1.:-1.,(k==2||k==4||k==5)?1.:-1.);float s=f%2==0?1.:-1.;
+ vec3 c=f<2?vec3(s,q.x,q.y):f<4?vec3(q.x,s,q.y):vec3(q.x,q.y,s);vL=vec3(c.x*uBox.x,mix(-uBox.y,uBox.z,c.y*.5+.5),c.z*uBox.x);vec4 w=uModel*vec4(vL,1.);vRel=w.xyz;gl_Position=uVP*w;}`;
+const PLUME_FS = COMMON + `
+in vec3 vL,vRel;out vec4 o;uniform vec3 uCamL,uBox,uF,uRings;uniform sampler2D uDepth;uniform vec2 uNF;
+uniform float uTime,uVac,uR0,uLen,uGnd,uPow;
+float jets(vec2 p,float n,float r){float a=atan(p.y,p.x)*n/(2.*PI);a=(fract(a)-.5)*2.*PI/n;float l=length(p);return length(vec2(l*cos(a)-r,l*sin(a)));}
+void main(){
+ vec3 rd=normalize(vL-uCamL),ro=uCamL,iv=1./rd;vec3 lo=vec3(-uBox.x,-uBox.y,-uBox.x),hi=vec3(uBox.x,uBox.z,uBox.x);
+ vec3 t0=(lo-ro)*iv,t1=(hi-ro)*iv,mn=min(t0,t1),mx=max(t0,t1);float a=max(0.,max(mn.x,max(mn.y,mn.z))),b=min(mx.x,min(mx.y,mx.z));
+ float z0=texelFetch(uDepth,ivec2(gl_FragCoord.xy*2.),0).r;float sz=lin(z0,uNF);
+ b=min(b,sz/max(.01,dot(normalize(vRel),uF)));if(b<=a)discard;
+ const int N=44;float ds=(b-a)/float(N);float t=a+ds*h21(gl_FragCoord.xy+fract(uTime)*91.);vec3 L=vec3(0.);float T=1.;
+ for(int i=0;i<N;i++,t+=ds){vec3 p=ro+rd*t;float z=-p.y;if(z<-.8||z>uGnd)continue;z=max(z,0.);float r=length(p.xz),q=z/uLen;
+  // Nízko: sevřený, zářivý sloupec s turbulentním okrajem.
+  float R=uR0*(1.+.10*sin(min(z,40.)*.34)*exp(-z*.03))+z*.034;
+  float nz=n3(vec3(p.xz*.42,z*.16-uTime*17.)),n4=n3(vec3(p.xz*1.1,z*.42-uTime*36.));
+  float er=(nz*.65+n4*.35-.5)*(.25+1.7*min(q,1.));float s=smoothstep(1.05,.45,r/R+er);
+  float ax=exp(-q*2.3)*smoothstep(1.,.72,q+er*.25);
+  float core=smoothstep(.75,0.,r/R+er*.5);
+  vec3 cl=mix(vec3(1.,.70,.42),vec3(1.,.34,.085),smoothstep(0.,.62,q+.22*(r/R)));cl=mix(cl,vec3(1.,.82,.66),core*exp(-q*4.5));
+  float diam=1.+.7*exp(-z*.045)*pow(.5+.5*cos(z*6.283/(uR0*2.3)),5.)*smoothstep(1.,.2,r/R);
+  vec3 e=cl*s*ax*diam*(1.5+2.2*core)*.9;
+  // Jednotlivé paprsky těsně pod tryskami.
+  if(z<16.&&r<7.){float j=${RINGS.map((e, i) => `uRings[${i}]*exp(-pow(jets(p.xz,${e.n}.,${e.r})/.42,2.))`).join('+')};
+   e+=vec3(.95,.72,.82)*j*exp(-z*.17)*(.6+.7*pow(.5+.5*cos(z*2.4),3.))*4.;}
+  float ab=s*ax*.06;
+  // Vysoko: řídký, široce rozepnutý kužel s modrofialovým okrajem.
+  if(uVac>.01){float Rv=uR0+z*.62*sqrt(1./(1.+z*.012)),x=r/Rv;float g=exp(-x*x*2.6)+.55*exp(-pow((x-.82)/.12,2.));
+   float dn=pow(uR0/Rv,1.35)*(1.-smoothstep(.55,1.,z/uBox.y));vec3 ev=mix(vec3(.42,.52,1.),vec3(1.,.68,.5),exp(-x*x*9.-z*.02))*g*dn*(.8+.4*nz)*.20+vec3(1.,.8,.65)*exp(-x*x*8.)*exp(-z*.11)*2.;
+   e=mix(e,ev,uVac);ab*=1.-uVac;}
+  L+=T*e*ds*uPow;T*=exp(-ab*ds*uPow);}
+ o=vec4(L*3.4,1.-T);}`;
+
+const DOWN_FS = `#version 300 es
+precision highp float;in vec2 vUv;out vec4 o;uniform sampler2D uTex;uniform vec2 uPx;uniform float uFirst;
+void main(){vec3 c=vec3(0.);for(int i=0;i<4;i++){vec2 q=vec2(i&1,i>>1)*2.-1.;vec3 s=min(texture(uTex,vUv+q*uPx).rgb,vec3(300.));c+=uFirst>.5?s/(1.+max(s.r,max(s.g,s.b))*.02):s;}o=vec4(c*.25,1.);}`;
+const UP_FS = `#version 300 es
+precision highp float;in vec2 vUv;out vec4 o;uniform sampler2D uTex;uniform vec2 uPx;uniform float uK;
+void main(){vec3 c=texture(uTex,vUv).rgb*4.;for(int i=0;i<4;i++){vec2 q=vec2(i&1,i>>1)*2.-1.;c+=texture(uTex,vUv+q*uPx).rgb*2.;vec2 w=i<2?vec2(float(i)*2.-1.,0.):vec2(0.,float(i)*2.-5.);c+=texture(uTex,vUv+w*uPx*1.5).rgb;}o=vec4(c/16.*uK,1.);}`;
+// Skládání: kouř v polovičním rozlišení se zvětšuje s ohledem na hloubku, následuje chvění vzduchu, záře a tónování.
+const POST_FS = COMMON + `
+in vec2 vUv;out vec4 o;uniform sampler2D uScene,uSmoke,uBloom,uDepth;uniform vec2 uNF,uRes;uniform float uTime,uExp;uniform vec4 uHeat;
+void main(){
+ vec2 uv=vUv;vec2 h=(uv-uHeat.xy)*vec2(uRes.x/uRes.y,1.);float hz=uHeat.w*exp(-dot(h,h)/(uHeat.z*uHeat.z));
+ if(hz>.01)uv+=(vec2(n2(uv*uRes/9.+uTime*vec2(3.,-14.)),n2(uv*uRes/9.+uTime*vec2(-4.,-13.)+50.))-.5)*hz*.0016;
+ vec3 c=texture(uScene,uv).rgb;ivec2 hs=textureSize(uSmoke,0);vec2 g=uv*vec2(hs)-.5;ivec2 b=ivec2(floor(g));vec2 f=fract(g);
+ float zc=lin(texture(uDepth,uv).r,uNF);vec4 s=vec4(0.);float ws=1e-5;ivec2 fs=textureSize(uDepth,0);
+ for(int i=0;i<4;i++){ivec2 q=clamp(b+ivec2(i&1,i>>1),ivec2(0),hs-1);float z=lin(texelFetch(uDepth,min(q*fs/hs,fs-1),0).r,uNF);
+  float w=((i&1)==1?f.x:1.-f.x)*((i>>1)==1?f.y:1.-f.y)/(.02+abs(z-zc)/zc)+1e-4;s+=texelFetch(uSmoke,q,0)*w;ws+=w;}
+ s/=ws;c=c*(1.-s.a)+s.rgb;
+ c+=texture(uBloom,vUv).rgb*.055;vec2 v=vUv-.5;c*=1.-.5*dot(v,v);c*=uExp;
+ c=mix(vec3(dot(c,vec3(.2126,.7152,.0722))),c,1.06);
+ c=c*(2.51*c+.03)/(c*(2.43*c+.59)+.14);c=pow(clamp(c,0.,1.),vec3(1./2.2));
+ float l=dot(c,vec3(.33));c+=(h21(gl_FragCoord.xy+fract(uTime*7.13)*517.)-.5)*(.034-.02*l);
+ o=vec4(c,1.);}`;
+
+// ============================================================================
+// Inicializace WebGL
+// ============================================================================
+const $ = id => document.getElementById(id);
+const canvas = $('view');
+const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
+if (!gl || !gl.getExtension('EXT_color_buffer_float')) { $('fail').style.display = 'grid'; throw new Error('WebGL 2 s HDR není k dispozici'); }
+
+// Přeloží program a připraví přístup k uniformám podle jména.
+function program(vs, fs) {
+  const p = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    gl.attachShader(p, s);
+  }
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {};
+  for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) { const a = gl.getActiveUniform(p, i); u[a.name] = [gl.getUniformLocation(p, a.name), a.type]; }
+  return { p, u };
+}
+// Nastaví uniformy z objektu; textury dostávají jednotky v pořadí zápisu.
+function use(prog, values) {
+  gl.useProgram(prog.p); let unit = 0;
+  for (const k in values) {
+    const e = prog.u[k], x = values[k]; if (!e) continue;
+    switch (e[1]) {
+      case gl.FLOAT: gl.uniform1f(e[0], x); break;
+      case gl.BOOL: gl.uniform1i(e[0], x ? 1 : 0); break;
+      case gl.FLOAT_VEC2: gl.uniform2fv(e[0], x); break;
+      case gl.FLOAT_VEC3: gl.uniform3fv(e[0], x); break;
+      case gl.FLOAT_VEC4: gl.uniform4fv(e[0], x); break;
+      case gl.FLOAT_MAT4: gl.uniformMatrix4fv(e[0], false, x); break;
+      default: gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, x); gl.uniform1i(e[0], unit++);
+    }
+  }
+}
+const P = {
+  sky: program(QUAD_VS, SKY_FS), mesh: program(MESH_VS, MESH_FS), shadow: program(MESH_VS, SHADOW_FS), smoke: program(SMOKE_VS, SMOKE_FS),
+  plume: program(PLUME_VS, PLUME_FS), down: program(QUAD_VS, DOWN_FS), up: program(QUAD_VS, UP_FS), post: program(QUAD_VS, POST_FS)
+};
+function texture(w, h, internal, format, type, filter, data = null, wrap = gl.CLAMP_TO_EDGE) {
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, internal, w, h, 0, format, type, data);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter === gl.LINEAR_MIPMAP_LINEAR ? gl.LINEAR : filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap); return t;
+}
+const hdr = (w, h, f = gl.LINEAR) => texture(w, h, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, f);
+const depthTex = (w, h) => texture(w, h, gl.DEPTH_COMPONENT32F, gl.DEPTH_COMPONENT, gl.FLOAT, gl.NEAREST);
+function fbo(color, depth) {
+  const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+  if (color) gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, color, 0); else { gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE); }
+  if (depth) gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, depth, 0); return f;
+}
+function upload(g) {
+  const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(g.v), gl.STATIC_DRAW);
+  for (let i = 0; i < 4; i++) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 48, i * 12); }
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(g.i), gl.STATIC_DRAW);
+  gl.bindVertexArray(null); return { vao, n: g.i.length };
+}
+const M = { booster: upload(buildBooster()), ship: upload(buildShip()), site: upload(buildSite()), armL: upload(buildArm(-1)), armR: upload(buildArm(1)), carriage: upload(buildCarriage()), qd: upload(buildQd()) };
+const emptyVao = gl.createVertexArray();
+
+// Opakovatelná textura šumu: hustota a její sklon pro osvětlení kouře.
+const noiseTex = (() => {
+  const n = 256, h = new Float32Array(n * n), d = new Uint8Array(n * n * 4);
+  for (let o = 0, c = 4, a = 0.5; o < 6; o++, c *= 2, a *= 0.55)
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const u = x / n * c, v = y / n * c, i = Math.floor(u), j = Math.floor(v), f = u - i, g = v - j, s = f * f * (3 - 2 * f), t = g * g * (3 - 2 * g);
+      const q = (p, r) => rnd((p % c) + (r % c) * c + 1, o + 3);
+      const k = lerp(lerp(q(i, j), q(i + 1, j), s), lerp(q(i, j + 1), q(i + 1, j + 1), s), t);
+      h[y * n + x] += a * (1 - Math.abs(k * 2 - 1)); // zaoblené "květákové" hrboly
+    }
+  let lo = 9, hi = 0; for (const x of h) { lo = Math.min(lo, x); hi = Math.max(hi, x); }
+  const at = (x, y) => (h[((y + n) % n) * n + (x + n) % n] - lo) / (hi - lo);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const i = (y * n + x) * 4; d[i] = at(x, y) * 255; d[i + 1] = clamp(0.5 - (at(x + 2, y) - at(x - 2, y)) * 2.2) * 255; d[i + 2] = clamp(0.5 - (at(x, y + 2) - at(x, y - 2)) * 2.2) * 255; d[i + 3] = 255;
+  }
+  const t = texture(n, n, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR_MIPMAP_LINEAR, d, gl.REPEAT); gl.generateMipmap(gl.TEXTURE_2D); return t;
+})();
+
+const SH = 2048, shadowTex = depthTex(SH, SH);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+const shadowFbo = fbo(null, shadowTex);
+const envTex = hdr(256, 128, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+gl.generateMipmap(gl.TEXTURE_2D); const envFbo = fbo(envTex);
+
+// Cíle závislé na velikosti okna se při změně vytvoří znovu.
+let T = null, quality = 1;
+function resize() {
+  const cw = innerWidth, ch = innerHeight, px = Math.min(devicePixelRatio || 1, Math.sqrt(2.6e6 / (cw * ch))) * quality;
+  const w = Math.max(2, Math.round(cw * px / 2) * 2), h = Math.max(2, Math.round(ch * px / 2) * 2);
+  if (T && T.w === w && T.h === h) return;
+  if (T) { T.tex.forEach(t => gl.deleteTexture(t)); T.fb.forEach(f => gl.deleteFramebuffer(f)); T.rb.forEach(r => gl.deleteRenderbuffer(r)); }
+  canvas.width = w; canvas.height = h;
+  const color = hdr(w, h), depth = depthTex(w, h), smoke = hdr(w / 2, h / 2), ms = gl.createFramebuffer(), rb = [];
+  gl.bindFramebuffer(gl.FRAMEBUFFER, ms);
+  const samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES));
+  for (const [fmt, att] of [[gl.RGBA16F, gl.COLOR_ATTACHMENT0], [gl.DEPTH_COMPONENT32F, gl.DEPTH_ATTACHMENT]]) {
+    const r = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, r); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, fmt, w, h);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, att, gl.RENDERBUFFER, r); rb.push(r);
+  }
+  const bloom = [];
+  for (let i = 0, bw = w >> 1, bh = h >> 1; i < 6 && bh > 4; i++, bw >>= 1, bh >>= 1) { const t = hdr(bw, bh); bloom.push({ t, f: fbo(t), w: bw, h: bh }); }
+  T = { w, h, color, depth, smoke, ms, rb, res: fbo(color, depth), smokeF: fbo(smoke), bloom };
+  // Seznamy objektů, které se při další změně velikosti uvolní.
+  T.tex = [color, depth, smoke, ...bloom.map(b => b.t)]; T.fb = [ms, T.res, T.smokeF, ...bloom.map(b => b.f)];
+}
+
+// ============================================================================
+// Částice: poloha je přímou funkcí času, takže funguje střih i převíjení
+// ============================================================================
+const MAX_P = 4200, STRIDE = 8, pData = new Float32Array(MAX_P * STRIDE), pSorted = new Float32Array(MAX_P * STRIDE);
+const visOld = new Float32Array(MAX_P).fill(-1);
+let pCount = 0;
+const pBuf = gl.createBuffer(), pVao = gl.createVertexArray();
+gl.bindBuffer(gl.ARRAY_BUFFER, pBuf); gl.bufferData(gl.ARRAY_BUFFER, pSorted.byteLength, gl.DYNAMIC_DRAW);
+// Zařadí částici: světová poloha se převede na polohu vůči kameře, slot drží stálé stínění mezi snímky.
+const slots = new Int32Array(MAX_P);
+function emit(cam, slot, x, y, z, size, seed, alpha, dust) {
+  if (alpha < 0.004 || pCount >= MAX_P) return;
+  const o = pCount * STRIDE; pData[o] = x - cam[0]; pData[o + 1] = y - cam[1]; pData[o + 2] = z - cam[2]; pData[o + 3] = size;
+  pData[o + 4] = seed; pData[o + 5] = alpha; pData[o + 7] = dust; slots[pCount++] = slot;
+}
+// Oblak u země z páry a prachu; from/to je doba vzniku, reach dosah v metrech, power síla proudu v čase vzniku.
+// Hodnota thin < 1 dělá oblak nižší, řidší a rychleji mizící (přistání bez skrápění).
+function groundCloud(cam, t, base, n, from, to, reach, power, thin = 1) {
+  if (t < from || t > to + 75) return;
+  for (let i = 0; i < n; i++) {
+    const te = from + (to - from) * i / n, age = t - te; if (age < 0) break;
+    const pw = power(te), life = (40 + 32 * rnd(i, 7)) * thin; if (pw < 0.02 || age > life) continue;
+    const az = rnd(i, 1) * Math.PI * 2, r1 = rnd(i, 2), lobe = 0.72 + 0.42 * Math.cos(az * 2 + 0.8) ** 2;
+    const R = (18 + reach * Math.pow(r1, 1.25)) * pw * lobe, k = 1 - Math.exp(-age * 0.3), dist = 5 + R * k;
+    const size = (5 + (12 + 30 * rnd(i, 3)) * (1 - Math.exp(-age * 0.17))) * (0.55 + 0.45 * pw) * (0.4 + 0.6 * thin);
+    const lift = (6 + 74 * rnd(i, 4) ** 2 * (1.25 - r1)) * pw * thin * (1 - Math.exp(-age * 0.13)) + age * 0.35 * rnd(i, 5);
+    const curl = 5 * Math.sin(age * 0.35 + i) * k;
+    emit(cam, base + i, Math.cos(az) * dist - age * 1.8 + curl, size * 0.32 + lift, Math.sin(az) * dist + age * 0.8 - curl, size, rnd(i, 6),
+      Math.min(1, age * 3) * (1 - smooth(0.25, 1, age / life)) * (0.35 + 0.6 * pw) * (thin < 1 ? 0.45 : 1), 0.12 + 0.5 * rnd(i, 8) * r1 * (te > -2 ? 1 : 0));
+  }
+}
+// Kouřové stopy: doba vzniku, odstup od trysek, velikost, růst a hustota podle stavu rakety.
+const TRAILS = [
+  { from: 1.5, to: 90, off: 85, size: 7, grow: 4.2, density: s => 0.42 * (1 - smooth(14000, 24000, s.p[1])) },
+  { from: T_LAND + 0.5, to: 409, off: 40, size: 4, grow: 2.4, density: s => 0.07 * smooth(40, 200, s.v) }
+];
+// Stav rakety v okamžiku vzniku částice stopy se nemění, proto se počítá jen jednou.
+const trailStates = new Map();
+function trailState(k, te) {
+  if (!trailStates.has(k)) trailStates.set(k, boosterState(te));
+  return trailStates.get(k);
+}
+function buildParticles(t, cam) {
+  pCount = 0;
+  const b = boosterState(t), up = [Math.sin(b.a), Math.cos(b.a)], h = b.p[1];
+  groundCloud(cam, t, 0, 1500, -6, 10, 215, te => te < -2.4 ? 0.3 : te < 0 ? lerp(0.45, 1, (te + 2.4) / 2.4) : clamp(1 - (te - 3) / 7, 0, 1) ** 0.7);
+  groundCloud(cam, t, 1500, 480, 399, T_CATCH, 330, te => 0.42 * smooth(399, 405, te), 0.34);
+  // Stopa za raketou při vzletu a při přistávacím zážehu.
+  const rate = 44, life = 15;
+  for (const w of TRAILS) for (let k = Math.ceil(Math.max(w.from, t - life) * rate); k <= Math.min(w.to, t) * rate; k++) {
+    const te = k / rate, age = t - te, s = trailState(k, te), q = along(s, -w.off), sp = 1.5 + age * 2.2;
+    if (q[1] < 8) continue;
+    emit(cam, 2000 + k % 700, q[0] + (rnd(k, 2) - 0.5) * sp - age * 2, q[1] + (rnd(k, 3) - 0.5) * 12 - age * 5 * Math.exp(-age * 0.2), (rnd(k, 4) - 0.5) * sp + age,
+      w.size + age * w.grow + rnd(k, 1) * 5, rnd(k, 5), w.density(s) * smooth(0, 0.7, age) * (1 - age / life), 0.18);
+  }
+  // Odpařování kryogenních paliv: chladná pára stéká po plášti a unáší ji vítr.
+  const vent = (base, n, y0, side, zs, strength, spread) => {
+    for (let i = 0; i < n; i++) {
+      const L = 5.5, ph = t / L + i / n, c = Math.floor(ph), age = (ph - c) * L, q = i + c * 97, e = boosterState(t - age);
+      if (V.len(V.sub(e.p, b.p)) > 40) continue;
+      const out = 4.5 + spread * 0.45 * (1 - Math.exp(-age * 1.1));
+      emit(cam, base + i, e.p[0] + up[0] * y0 + side * out * 0.8 - age * (2.4 + 1.2 * rnd(q, 5)) + (rnd(q, 1) - 0.5) * age, e.p[1] + y0 * up[1] - age * 1.3 + (rnd(q, 2) - 0.5) * age, zs * out * 0.7 + age * 0.8 + (rnd(q, 3) - 0.5) * age, 0.6 + age * (0.6 + 0.7 * rnd(q, 6)), rnd(q, 4),
+        strength * 0.6 * smooth(0, 0.3, age) * (1 - age / L) ** 1.3, 0);
+    }
+  };
+  if (t < 6) { vent(2700, 60, 34, 0.7, 1, 0.42, 9); vent(2760, 50, 72, 1, 0.5, 0.36, 8); vent(2810, 50, 88, -0.5, 1, 0.3, 7); vent(2860, 60, 6, 1, 0.8, 0.45, 12); }
+  if (t > T_CATCH - 1 && t < 600) { vent(2700, 70, 4, 1, 0.8, 0.4, 11); vent(2770, 60, 66, 0.4, 1, 0.42, 14); }
+  // Kusy ledu odlupující se při zážehu.
+  if (t > -2 && t < 9) for (let i = 0; i < 260; i++) {
+    const te = -2 + rnd(i, 11) * 5, age = t - te; if (age < 0 || age > 5) continue;
+    const s = boosterState(te), a = rnd(i, 12) * 6.283, y = s.p[1] + 8 + rnd(i, 13) * 95 + s.v * age - 4.9 * age * age; if (y < 0) continue;
+    emit(cam, 2930 + i, Math.cos(a) * (4.7 + age * 1.2), y, Math.sin(a) * (4.7 + age * 1.2), 0.14 + 0.3 * rnd(i, 14), rnd(i, 15), 0.8, 0);
+  }
+  // Oblak studeného plynu při oddělení a dusíkové trysky při otáčení.
+  if (t > 157.5 && t < 175) for (let i = 0; i < 90; i++) {
+    const te = 157.8 + i / 90 * 3, age = t - te; if (age < 0 || age > 5) continue;
+    const s = boosterState(Math.min(t, T_SEP)), a = rnd(i, 1) * 6.283, v = 30 + 60 * rnd(i, 2), ax = [Math.sin(s.a), Math.cos(s.a)];
+    const lat = Math.cos(a) * v * age;
+    emit(cam, 3200 + i, b.p[0] + up[0] * 70 + ax[1] * lat, b.p[1] + up[1] * 70 - ax[0] * lat, Math.sin(a) * v * age, 3 + age * 17, rnd(i, 3), 0.055 * Math.max(0, 1 - age / 3) ** 2, 0);
+  }
+  if (t > 160.5 && t < 173) for (let i = 0; i < 36; i++) {
+    const age = (t * 1.5 + i / 36) % 1, sg = i % 2 ? 1 : -1;
+    emit(cam, 3300 + i, b.p[0] + up[0] * 66 + up[1] * (5 + age * 26) , b.p[1] + up[1] * 66 - up[0] * (5 + age * 26), sg * 2 + (rnd(i, 2) - 0.5) * age * 9, 0.6 + age * 5, rnd(i, 1), 0.22 * (1 - age), 0);
+  }
+  // Kondenzační závoj kolem lodi v oblasti největšího namáhání.
+  if (t > 56 && t < 70) for (let i = 0; i < 110; i++) {
+    const age = (t * 5 + i / 110) % 1, a = rnd(i, 1) * 6.283, y = 119 - age * 26, r = 4.8 + age * 3.2, f = smooth(57, 60, t) * (1 - smooth(65, 69, t)) * (0.55 + 0.45 * wobble(t * 3, 5));
+    const lat = Math.cos(a) * r; emit(cam, 3400 + i, b.p[0] + up[0] * y + up[1] * lat, b.p[1] + up[1] * y - up[0] * lat, Math.sin(a) * r, 2 + age * 2.6, rnd(i, 2), 0.06 * f * (1 - age), 0);
+  }
+  shadeAndSort();
+}
+
+// Stínění kouře: hustota se rozpočítá do hrubé mřížky a z každé částice se postupuje ke Slunci.
+const GN = [36, 14, 36], grid = new Float32Array(GN[0] * GN[1] * GN[2]), order = [], depthKey = new Float32Array(MAX_P);
+let camF = [0, 0, -1], cutFrame = true;
+function shadeAndSort() {
+  const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+  for (let i = 0; i < pCount; i++) { const o = i * STRIDE; if (pData[o + 3] < 2) continue; for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], pData[o + a]); hi[a] = Math.max(hi[a], pData[o + a]); } }
+  const cell = [0, 1, 2].map(a => Math.max(9, (hi[a] - lo[a]) / (GN[a] - 1))), vol = cell[0] * cell[1] * cell[2]; grid.fill(0);
+  const ix = (x, a) => clamp(Math.round((x - lo[a]) / cell[a]), 0, GN[a] - 1);
+  for (let i = 0; i < pCount; i++) {
+    const o = i * STRIDE, s = pData[o + 3]; if (s < 2) continue;
+    grid[ix(pData[o], 0) + GN[0] * (ix(pData[o + 1], 1) + GN[1] * ix(pData[o + 2], 2))] += pData[o + 5] * s * s * s / vol;
+  }
+  const step = 13, sx = SUN[0] * step, sy = SUN[1] * step, sz = SUN[2] * step;
+  for (let i = 0; i < pCount; i++) {
+    const o = i * STRIDE; let od = 0;
+    if (pData[o + 3] > 2) for (let k = 1; k <= 9; k++) {
+      const qx = (pData[o] + sx * k - lo[0]) / cell[0], qy = (pData[o + 1] + sy * k - lo[1]) / cell[1], qz = (pData[o + 2] + sz * k - lo[2]) / cell[2];
+      if (qx < -0.5 || qy < -0.5 || qz < -0.5 || qx > GN[0] - 0.5 || qy > GN[1] - 0.5 || qz > GN[2] - 0.5) break;
+      od += grid[Math.round(qx) + GN[0] * (Math.round(qy) + GN[1] * Math.round(qz))];
+    }
+    // Vyhlazení v čase potlačuje blikání při přechodu mezi buňkami.
+    const vis = 0.07 + 0.93 * Math.exp(-od * 0.8), s = slots[i], old = visOld[s];
+    pData[o + 6] = visOld[s] = cutFrame || old < 0 ? vis : lerp(old, vis, 0.08);
+    depthKey[i] = pData[o] * camF[0] + pData[o + 1] * camF[1] + pData[o + 2] * camF[2]; order[i] = i;
+  }
+  order.length = pCount; order.sort((a, b) => depthKey[b] - depthKey[a]);
+  for (let i = 0, d = 0; i < pCount; i++) for (let j = 0; j < STRIDE; j++) pSorted[d++] = pData[order[i] * STRIDE + j];
+}
+
+// ============================================================================
+// Režie: záběry s vlastním úsekem letového času
+// ============================================================================
+const SUN = V.norm([0.72, 0.36, 0.62]);
+// Pozemní kamera: pevné místo, cíl a zorné pole ve stupních.
+const SHOTS = [
+  { a: -15, b: -9, name: 'Dron, pobřeží', cam: (t, k) => ({ pos: [250 - 22 * k, 74, 350], to: [-8, 66, 0], fov: 25, shake: 0.25 }) },
+  { a: -9, b: -5, name: 'Rampa, detail', cam: (t, k) => ({ pos: [92, 58, 128], to: [-2, 108 - 14 * k, 0], fov: 25, shake: 0.3 }) },
+  { a: -5, b: 1.6, name: 'Pata rampy', cam: t => ({ pos: [128, 9, 176], to: [-2, 34, 0], fov: 27, shake: 0.3 + 2.6 * smooth(-2.5, 0, t) }) },
+  { a: 1.6, b: 9.5, name: 'Jih, široký záběr', cam: t => ({ pos: [-190, 22, 430], to: [-6, Math.max(88, along(boosterState(t), 52)[1]), 0], fov: 31, shake: 1.3 }) },
+  { a: 9.5, b: 18, name: 'Sledovací kamera', cam: t => ({ pos: [520, 6, 1050], to: along(boosterState(t), 38 - 30 * smooth(11, 17, t)), fov: 15, shake: 1.2 }) },
+  { a: 18, b: 26, name: 'Super Heavy, paluba', cam: t => onboard(t) },
+  { a: 58, b: 68, name: 'Dálkový teleobjektiv', cam: t => { const s = boosterState(t); return { pos: V.add(s.p, [-260, -210, 620]), to: along(s, 28), fov: 19, shake: 1.5 }; } },
+  { a: 151, b: 166, name: 'Dálkový teleobjektiv', cam: (t, k) => { const s = boosterState(t); return { pos: V.add(s.p, [-40 - 50 * k, 105, 345 + 40 * k]), to: V.add(along(s, 66), [14 * k, 8 * k, 0]), fov: 28, shake: 0.7 }; } },
+  { a: 168, b: 177, name: 'Boostback', cam: (t, k) => { const s = boosterState(t); return { pos: V.add(along(s, 35), [130 - 30 * k, 48, 185]), to: along(s, 12), fov: 38, shake: 0.5 }; } },
+  { a: 354, b: 363, name: 'Super Heavy, paluba', cam: t => onboard(t) },
+  { a: 383, b: 393, name: 'Sledovací kamera', cam: t => { const s = boosterState(t); return { pos: [760, 8, 1500], to: along(s, 18), fov: lerp(2.6, 9.5, smooth(384, 393, t)), shake: 1.4 }; } },
+  { a: 393, b: 400.5, name: 'Jih, široký záběr', cam: t => { const s = boosterState(t); return { pos: [235, 12, 520], to: [lerp(s.p[0], -6, 0.4), Math.max(80, s.p[1] + 14), 0], fov: 30, shake: 1.1 }; } },
+  { a: 400.5, b: 406.5, name: 'Věž', cam: t => { const s = boosterState(t); return { pos: [-34, 152, 46], to: along(s, 26), fov: 58, shake: 1.2 }; } },
+  { a: 406.5, b: 416, name: 'Ramena, detail', cam: (t, k) => ({ pos: [92, 66, 124], to: [-5, 74 - 4 * k, 0], fov: 37, shake: 0.9 * (1 - smooth(411, 414, t)) + 0.2 }) },
+  { a: 416, b: 430, name: 'Dron, pobřeží', cam: (t, k) => ({ pos: [-120 - 60 * k, 62 + 18 * k, 270 + 60 * k], to: [-10, 66, 0], fov: 32, shake: 0.2 }) }
+];
+let total = 0; for (const s of SHOTS) { s.at = total; total += s.b - s.a; }
+// Palubní kamera pod mřížkovými kormidly hledí dolů podél pláště.
+function onboard(t) {
+  const az = 1.22, s = boosterState(t), up = [Math.sin(s.a), Math.cos(s.a), 0], rt = [Math.cos(s.a), -Math.sin(s.a), 0];
+  const out = V.add(V.mul(rt, Math.cos(az)), [0, 0, Math.sin(az)]), at = (r, y) => V.add(s.p, V.add(V.mul(out, r), V.mul(up, y)));
+  return { pos: at(7.6, 69.5), to: at(6.1, 20), up: out, fov: 74, shake: 0.35 + (t < 100 ? 0.5 : 0.7), near: 0.4, onboard: true };
+}
+const shotAt = show => { let i = SHOTS.length - 1; while (i > 0 && show < SHOTS[i].at) i--; return i; };
+
+// ============================================================================
+// Vykreslení snímku
+// ============================================================================
+const params = new URLSearchParams(location.search);
+let show = clamp(+(params.get('s') || 0), 0, total), playing = !params.has('pause'), lastShot = -1, orbit = null, wall = 0;
+if (params.has('clean')) document.body.classList.add('clean');
+const craftMat = (s, cam) => { const c = Math.cos(s.a), q = Math.sin(s.a); return basisMat([c, -q, 0], [q, c, 0], [0, 0, 1], V.sub(s.p, cam)); };
+const rotY = (a, p) => { const c = Math.cos(a), s = Math.sin(a); return basisMat([c, 0, s], [0, 1, 0], [-s, 0, c], p); };
+const drawQuad = () => { gl.bindVertexArray(emptyVao); gl.drawArrays(gl.TRIANGLES, 0, 3); };
+const target = (f, w, h) => { gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.viewport(0, 0, w, h); };
+
+function camera(shot, t, k) {
+  let c = shot.cam(t, k);
+  // Volný pohled obíhá kolem aktivního stupně.
+  if (orbit) {
+    const s = boosterState(t), m = along(s, t < T_SEP ? 55 : 35), ce = Math.cos(orbit.el);
+    const pos = V.add(m, [Math.cos(orbit.az) * ce * orbit.r, Math.sin(orbit.el) * orbit.r, Math.sin(orbit.az) * ce * orbit.r]); pos[1] = Math.max(3, pos[1]);
+    c = { pos, to: m, fov: 38, shake: 0 };
+  }
+  let f = V.norm(V.sub(c.to, c.pos)), r = V.norm(V.cross(f, c.up || [0, 1, 0])), u = V.cross(r, f);
+  // Otřesy jsou úměrné zornému poli, aby byly u teleobjektivu stejně velké v obraze.
+  const amp = c.shake * c.fov * DEG * 0.0045, sx = (wobble(wall * 1.3, 1) + 0.45 * wobble(wall * 9, 2)) * amp, sy = (wobble(wall * 1.1, 3) + 0.45 * wobble(wall * 11, 4)) * amp;
+  f = V.norm(V.add(f, V.add(V.mul(r, sx), V.mul(u, sy)))); r = V.norm(V.cross(f, u)); u = V.cross(r, f);
+  const asp = T.w / T.h, ty = Math.tan(c.fov * DEG / 2) * (asp < 1.2 ? Math.min(2, 1.2 / asp) : 1);
+  const near = c.near || clamp(V.len(V.sub(c.to, c.pos)) * 0.02, 1, 12), far = 600000;
+  const proj = new Float32Array([1 / (ty * asp), 0, 0, 0, 0, 1 / ty, 0, 0, 0, 0, -(far + near) / (far - near), -1, 0, 0, -2 * far * near / (far - near), 0]);
+  return { pos: c.pos, r, u, f, tan: [ty * asp, ty], nf: [near, far], vp: matMul(proj, viewRot(r, u, f)), onboard: c.onboard };
+}
+
+function render() {
+  const idx = shotAt(show), shot = SHOTS[idx], t = Math.min(shot.b, shot.a + show - shot.at), k = (t - shot.a) / (shot.b - shot.a);
+  cutFrame = idx !== lastShot; lastShot = idx;
+  const cam = camera(shot, t, k), C = cam.pos, B = boosterState(t), S = shipState(t), rings = boosterRings(t), sTh = shipThrust(t);
+  camF = cam.f; buildParticles(t, C);
+
+  // Seznam těles a jejich matic vůči kameře.
+  const landing = returning(t), armY = landing ? CATCH_Y + PIN_Y - 0.3 : 74, open = landing ? lerp(0.30, 0.0, smooth(405.5, 411.3, t)) : 0.62;
+  const qd = smooth(-1.5, 3.5, t) * 1.5, rel = (x, y, z) => [x - C[0], y - C[1], z - C[2]];
+  const items = [[M.site, rotY(0, rel(0, 0, 0))], [M.carriage, rotY(0, rel(0, armY, 0))], [M.armR, rotY(open, rel(-16.5, armY, 5.6))], [M.armL, rotY(-open, rel(-16.5, armY, -5.6))],
+    [M.qd, rotY(-(landing ? 1.5 : qd), rel(-17.8, 94, -4.6 * (landing ? 1 : qd / 1.5)))], [M.booster, craftMat(B, C), rings, true]];
+  if (!landing) items.push([M.ship, craftMat(S, C), [sTh, sTh, sTh], false]);
+
+  // Stínová mapa sleduje rampu, vysoko nad ní pak samotnou raketu.
+  const padFocus = B.p[1] < 2500, R = padFocus ? 175 : 95, fc = V.sub(padFocus ? [-20, 70, 0] : along(B, 60), C);
+  const lz = SUN, lx = V.norm(V.cross([0, 1, 0], lz)), ly = V.cross(lz, lx), D = 700;
+  const lightMat = new Float32Array([lx[0] / R, ly[0] / R, -lz[0] / D, 0, lx[1] / R, ly[1] / R, -lz[1] / D, 0, lx[2] / R, ly[2] / R, -lz[2] / D, 0, -V.dot(lx, fc) / R, -V.dot(ly, fc) / R, V.dot(lz, fc) / D, 1]);
+  target(shadowFbo, SH, SH); gl.enable(gl.DEPTH_TEST); gl.clear(gl.DEPTH_BUFFER_BIT);
+  use(P.shadow, { uVP: lightMat });
+  for (const [m, mat] of items) { use(P.shadow, { uModel: mat }); gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, m.n, gl.UNSIGNED_INT, 0); }
+
+  // Sluneční světlo zeslabené atmosférou podle výšky a záře motorů jako bodové světlo.
+  const dens = Math.exp(-C[1] / 8000), mie = Math.exp(-C[1] / 1300), am = 1 / (SUN[1] + 0.05);
+  const sunCol = [5.8, 13.5, 33.1].map(b => 22 * Math.exp(-(b * 1e-6 * 8000 * dens + 6.5e-6 * 1.1 * 1300 * mie) * am));
+  const thrust = RINGS.reduce((sum, e, i) => sum + rings[i] * e.n, 0) / ENGINES, flick = 0.93 + 0.07 * wobble(wall * 23, 8);
+  const vac = smooth(9000, 52000, B.p[1]), glowPow = 34000 * Math.pow(thrust, 0.75) * flick * (1 - 0.9 * vac);
+  const glowP = V.sub(along(B, -Math.min(16, Math.max(6, B.p[1] - 6))), C);
+  const light = { uShadow: shadowTex, uSun: SUN, uSunCol: sunCol, uShadowMat: lightMat, uGlowPos: glowP, uGlowCol: [glowPow, glowPow * 0.47, glowPow * 0.16] };
+  const eye = { uCam: C, uR: cam.r, uU: cam.u, uF: cam.f, uTan: cam.tan, uNF: cam.nf, uVP: cam.vp, uTime: wall % 600 }, fog = 2.1e-5 * mie;
+
+  // Mapa okolí pro odrazy na oceli a rozptýlené světlo.
+  target(envFbo, 256, 128); gl.disable(gl.DEPTH_TEST); use(P.sky, { ...light, ...eye, uEnvMode: true, uGlowCol: [0, 0, 0] }); drawQuad();
+  gl.bindTexture(gl.TEXTURE_2D, envTex); gl.generateMipmap(gl.TEXTURE_2D);
+
+  target(T.ms, T.w, T.h); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  use(P.mesh, { ...light, ...eye, uEnv: envTex, uFog: fog });
+  for (const [m, mat, rg, isB] of items) {
+    use(P.mesh, { uModel: mat, uRings: rg || [0, 0, 0], uFrost: t < 0 ? 1 : isB ? Math.max(0, 1 - t / 130) : 1 - 0.5 * smooth(0, 150, t), uSoot: isB ? smooth(170, 340, t) : 0 });
+    gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, m.n, gl.UNSIGNED_INT, 0);
+  }
+  use(P.sky, { ...light, ...eye, uEnvMode: false }); drawQuad();
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, T.ms); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, T.res);
+  gl.blitFramebuffer(0, 0, T.w, T.h, 0, 0, T.w, T.h, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+  gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT]);
+
+  // Kouř a plameny v polovičním rozlišení; plamen se vloží mezi vzdálenější a bližší částice.
+  target(T.smokeF, T.w / 2, T.h / 2); gl.disable(gl.DEPTH_TEST); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  gl.bindBuffer(gl.ARRAY_BUFFER, pBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, pSorted.subarray(0, pCount * STRIDE));
+  const plumeZ = V.dot(V.sub(along(B, -25), C), cam.f); let split = 0;
+  while (split < pCount && depthKey[order[split]] > plumeZ) split++;
+  const smokePass = (from, n) => {
+    if (n <= 0) return;
+    use(P.smoke, { ...eye, ...light, uNoise: noiseTex, uDepth: T.depth, uEnv: envTex, uFog: fog }); gl.bindVertexArray(pVao);
+    for (let i = 0; i < 2; i++) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 32, from * 32 + i * 16); gl.vertexAttribDivisor(i, 1); }
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+  };
+  const plume = (s, rg, power, r0, len, vc) => {
+    if (power < 0.01) return;
+    const q = V.sub(C, s.p), c = Math.cos(s.a), n = Math.sin(s.a), box = [lerp(r0 * 1.6 + len * 0.05, 75, vc), lerp(len, 170, vc), 1];
+    const camL = [q[0] * c - q[1] * n, q[0] * n + q[1] * c, q[2]];
+    use(P.plume, { ...eye, uModel: craftMat(s, C), uCamL: camL, uBox: box, uRings: rg, uDepth: T.depth, uVac: vc, uR0: r0, uLen: len, uGnd: s.p[1] / Math.max(0.3, c), uPow: power * flick });
+    gl.bindVertexArray(emptyVao);
+    // Vykreslí se jen odvrácené stěny, aby každý pixel prošel objemem jednou i s kamerou uvnitř.
+    for (let face = 0; face < 6; face++) { if (backFace(face, camL, box)) gl.drawArrays(gl.TRIANGLES, face * 6, 6); }
+  };
+  smokePass(0, split);
+  const lit = rings[2] > 0.05 ? lerp(2.9, 4.4, rings[2]) : rings[1] > 0.05 ? lerp(1.35, 2.9, rings[1]) : 1.35;
+  const pw = Math.max(...rings);
+  plume(B, rings, pw * (lit < 2 ? 1.5 : 1), lit, lit > 3 ? 125 : lit > 2 ? 88 : 48, vac);
+  plume(S, [sTh, 0, 0], sTh * 0.8, 3, 80, 1);
+  smokePass(split, pCount - split);
+  gl.disable(gl.BLEND);
+
+  // Záře: postupné zmenšování a zpětné sčítání.
+  const bl = T.bloom; let src = T.color, sw = T.w, sh = T.h;
+  bl.forEach((b, i) => {
+    target(b.f, b.w, b.h); use(P.down, { uTex: src, uPx: [0.5 / sw * 1.5, 0.5 / sh * 1.5], uFirst: i ? 0 : 1 }); drawQuad();
+    if (!i) { gl.enable(gl.BLEND); use(P.down, { uTex: T.smoke, uPx: [0, 0], uFirst: 1 }); gl.blendFunc(gl.ONE, gl.ONE); drawQuad(); gl.disable(gl.BLEND); }
+    src = b.t; sw = b.w; sh = b.h;
+  });
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+  for (let i = bl.length - 1; i > 0; i--) { target(bl[i - 1].f, bl[i - 1].w, bl[i - 1].h); use(P.up, { uTex: bl[i].t, uPx: [1 / bl[i].w, 1 / bl[i].h], uK: 0.8 }); drawQuad(); }
+  gl.disable(gl.BLEND);
+
+  // Chvění horkého vzduchu se váže na polohu trysek v obraze.
+  const hp = V.sub(along(B, -38), C), hz = V.dot(hp, cam.f), heat = hz > 0 && !cam.onboard ? [V.dot(hp, cam.r) / hz / cam.tan[0] * 0.5 + 0.5, V.dot(hp, cam.u) / hz / cam.tan[1] * 0.5 + 0.5, clamp(24 / hz / cam.tan[1], 0.02, 0.4), Math.min(1, pw) * (1 - vac)] : [0, 0, 1, 0];
+  target(null, T.w, T.h);
+  use(P.post, { uScene: T.color, uSmoke: T.smoke, uBloom: bl[0].t, uDepth: T.depth, uNF: cam.nf, uRes: [T.w, T.h], uTime: wall % 600, uExp: lerp(0.27, 0.2, smooth(20000, 60000, C[1])) * (1 - 0.13 * thrust * (1 - vac)), uHeat: heat });
+  drawQuad();
+  updateHud(t, B, S, rings, sTh, shot); updateSound(thrust * (vac > 0.9 ? 0.15 : 1), V.len(V.sub(B.p, C)), cam.onboard);
+}
+// Stěny kvádru, od kterých je kamera na vnitřní straně.
+function backFace(i, c, b) {
+  return [c[0] < b[0], c[0] > -b[0], c[1] < b[2], c[1] > -b[1], c[2] < b[0], c[2] > -b[0]][i];
+}
+
+// ============================================================================
+// Grafika přenosu, ovládání a zvuk
+// ============================================================================
+const fmt = v => Math.round(v).toLocaleString('cs-CZ');
+const altText = m => { const k = Math.max(0, m) / 1000; return k < 10 ? k.toFixed(1).replace('.', ',') : fmt(k); };
+function drawEngines(el, groups) {
+  const c = el.getContext('2d'); c.clearRect(0, 0, 168, 168); c.lineWidth = 2; c.strokeStyle = 'rgba(244,246,248,.4)'; c.fillStyle = '#f4f6f8';
+  c.beginPath(); c.arc(84, 84, 81, 0, 7); c.stroke();
+  for (const [n, r, size, on] of groups) for (let i = 0; i < n; i++) { const a = (i + 0.5) / n * Math.PI * 2; c.beginPath(); c.arc(84 + Math.cos(a) * r, 84 + Math.sin(a) * r, size, 0, 7); c.stroke(); if (on > 0.5) c.fill(); }
+}
+let hudKey = '';
+function updateHud(t, B, S, rings, sTh, shot) {
+  const s = Math.floor(Math.abs(t) + (t < 0 ? 0.999 : 0)), two = x => String(x).padStart(2, '0');
+  $('clock').textContent = `T${t < 0 ? '-' : '+'}00:${two(Math.floor(s / 60))}:${two(s % 60)}`;
+  $('bV').textContent = fmt(B.v * 3.6); $('bH').textContent = altText(B.p[1] - (returning(t) ? CATCH_Y : PAD_Y)); $('sV').textContent = fmt(S.v * 3.6); $('sH').textContent = altText(S.p[1] - PAD_Y - STACK_Y);
+  $('bF').style.transform = `scaleX(${t < 0 ? 1 : t < T_MECO ? lerp(1, 0.13, t / T_MECO) : t < 215 ? lerp(0.13, 0.06, clamp((t - 167) / 48)) : lerp(0.06, 0.015, clamp((t - T_LAND) / (T_CATCH - T_LAND)))})`;
+  $('sF').style.transform = `scaleX(${lerp(1, 0.1, clamp((t - 158) / 350))})`;
+  $('event').textContent = EVENTS.filter(e => e[0] <= t).pop()[1]; $('camName').textContent = orbit ? 'Volný pohled' : shot.name; $('fill').style.transform = `scaleX(${show / total})`;
+  $('director').style.display = orbit ? '' : 'none';
+  // Terče motorů se překreslují jen při změně.
+  const key = rings.map(r => r > 0.5).join() + (sTh > 0.5); if (key !== hudKey) { hudKey = key; drawEngines($('engB'), RINGS.map((e, i) => [e.n, e.hud, 8, rings[i]])); drawEngines($('engS'), [[3, 19, 10, sTh], [3, 54, 18, sTh]]); }
+  // Krátké zatmění mezi záběry s velkým časovým skokem a na konci.
+  const i = shotAt(show), into = show - SHOTS[i].at, jump = i > 0 && SHOTS[i].a - SHOTS[i - 1].b > 5, next = SHOTS[i + 1], left = SHOTS[i].b - SHOTS[i].a - into;
+  let dark = i === 0 ? 1 - into / 0.8 : jump ? 1 - into / 0.35 : 0; if (!next) dark = Math.max(dark, 1 - left / 1.2); else if (next.a - SHOTS[i].b > 5) dark = Math.max(dark, 1 - left / 0.3);
+  $('cut').style.opacity = clamp(dark);
+}
+SHOTS.forEach((s, i) => { if (i) { const u = document.createElement('u'); u.style.left = s.at / total * 100 + '%'; $('track').append(u); } });
+
+const seek = s => { show = clamp(s, 0, total - 0.01); lastShot = -1; };
+const setPlaying = p => { playing = p; $('play').textContent = p ? 'Pozastavit' : 'Přehrát'; };
+$('play').onclick = () => setPlaying(!playing); $('director').onclick = () => { orbit = null; };
+$('full').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+const scrub = e => { const r = $('track').getBoundingClientRect(); seek((e.clientX - r.left) / r.width * total); };
+$('track').onpointerdown = e => { $('track').setPointerCapture(e.pointerId); scrub(e); }; $('track').onpointermove = e => { if (e.buttons) scrub(e); };
+let idle = 0; const wake = () => { document.body.classList.add('active'); clearTimeout(idle); idle = setTimeout(() => document.body.classList.remove('active'), 3200); };
+addEventListener('pointermove', wake); addEventListener('pointerdown', wake); wake();
+// Tažením se přepne do volného pohledu, kolečkem se mění vzdálenost.
+canvas.onpointerdown = e => canvas.setPointerCapture(e.pointerId);
+canvas.onpointermove = e => { if (!e.buttons) return; orbit = orbit || { az: 1.1, el: 0.12, r: 330 }; orbit.az += e.movementX * 0.005; orbit.el = clamp(orbit.el + e.movementY * 0.004, -0.6, 1.4); };
+canvas.addEventListener('wheel', e => { e.preventDefault(); if (orbit) orbit.r = clamp(orbit.r * Math.exp(e.deltaY * 0.001), 40, 2500); }, { passive: false });
+addEventListener('keydown', e => {
+  if (e.key === ' ' && e.target.tagName !== 'BUTTON') { e.preventDefault(); setPlaying(!playing); }
+  if (e.key === 'ArrowRight') seek(show + 5); if (e.key === 'ArrowLeft') seek(show - 5); if (e.key === 'Escape') orbit = null;
+});
+
+let audio = null;
+// Zvuk motorů: hluboký hukot a praskání z předem připraveného šumu.
+$('sound').onclick = () => {
+  if (audio) { audio.on = !audio.on; $('sound').textContent = audio.on ? 'Vypnout zvuk' : 'Zapnout zvuk'; return; }
+  const ctx = new AudioContext(), n = ctx.sampleRate * 6, make = fill => { const b = ctx.createBuffer(1, n, ctx.sampleRate); fill(b.getChannelData(0)); const s = ctx.createBufferSource(); s.buffer = b; s.loop = true; s.start(); return s; };
+  const low = make(d => { let x = 0; for (let i = 0; i < n; i++) { x = x * 0.985 + (Math.random() * 2 - 1) * 0.12; d[i] = x; } });
+  const crack = make(d => { let e = 0; for (let i = 0; i < n; i++) { if (Math.random() < 0.0016) e = Math.random(); e *= 0.994; d[i] = (Math.random() * 2 - 1) * e; } });
+  const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; const g1 = ctx.createGain(), g2 = ctx.createGain(); g1.gain.value = g2.gain.value = 0;
+  const cmp = ctx.createDynamicsCompressor(); low.connect(lp).connect(g1).connect(cmp); crack.connect(g2).connect(cmp); cmp.connect(ctx.destination);
+  audio = { ctx, lp, g1, g2, on: true }; $('sound').textContent = 'Vypnout zvuk';
+};
+function updateSound(thrust, dist, aboard) {
+  if (!audio) return; const near = aboard ? 0.8 : 1 / (1 + dist / 900), v = audio.on && playing ? Math.pow(thrust, 0.5) * near : 0, now = audio.ctx.currentTime;
+  audio.g1.gain.setTargetAtTime(v * 1.5 + (audio.on && playing ? 0.015 : 0), now, 0.15); audio.g2.gain.setTargetAtTime(aboard ? 0 : v * 0.6, now, 0.15); audio.lp.frequency.setTargetAtTime(120 + 900 * near, now, 0.2);
+}
+
+// Hlavní smyčka; při trvale nízké snímkové frekvenci sníží vnitřní rozlišení.
+let last = 0, slow = 0;
+function frame(now) {
+  const dt = Math.min(0.1, (now - last) / 1000 || 0); last = now;
+  if (playing) { show += dt; wall += dt; if (show >= total) { seek(0); } }
+  slow = lerp(slow, dt, 0.04); if (slow > 0.03 && quality > 0.5 && wall > 2 && !params.has('pause')) { quality *= 0.85; slow = 0.016; }
+  resize(); render(); requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
