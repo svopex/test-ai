@@ -24,3 +24,5 @@ Po dokončení každého testu přidej výsledek do rozcestníku:
 2. Náhled ulož do `previews/` pod stejným názvem s příponou `.jpg`: 1280 x 720, záběr z výsledku bez ovládacích prvků.
 3. Do `assets/tests.js` přidej verzi (`name`, `file` bez přípony) k danému testu a modelu, případně nový model nebo test.
 4. Otevři `index.html` a ověř, že se náhled načte a odkaz vede na výsledek.
+
+U kazdeho testu zapis i dobu, jak dlouho si ho vytvarel.
