@@ -1,0 +1,54 @@
+:root {
+  color-scheme: light dark;
+  --background: #f4f6f7;
+  --text: #17212a;
+  --muted: #566572;
+  --line: #cfd7dc;
+  --accent: #a8480a;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #10171d;
+    --text: #e9eef1;
+    --muted: #9aa9b4;
+    --line: #2b3842;
+    --accent: #ffb065;
+  }
+}
+
+* { box-sizing: border-box; margin: 0; }
+
+body {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: clamp(28px, 5vw, 64px) clamp(16px, 4vw, 48px);
+  background: var(--background);
+  color: var(--text);
+  font: 17px/1.5 "Avenir Next", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+a { color: var(--accent); }
+a:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+
+h1 { font-size: clamp(34px, 5vw, 52px); line-height: 1.1; letter-spacing: -.02em; }
+header p, .test-heading p, footer { color: var(--muted); }
+header p { margin-top: 8px; }
+
+nav { display: flex; flex-wrap: wrap; gap: 8px 24px; }
+nav:not(:empty) { margin-top: 20px; }
+
+.test { margin-top: 48px; padding-top: 28px; border-top: 1px solid var(--line); }
+.test-heading p { max-width: 65ch; margin-top: 4px; }
+h2 { font-size: 28px; line-height: 1.2; }
+
+.model { margin-top: 28px; }
+h3 { margin-bottom: 12px; font-size: 19px; }
+
+/* Karty verzí se skládají vedle sebe podle šířky okna, osamocená karta se neroztáhne. */
+.model ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 24px; padding: 0; list-style: none; }
+.model a { display: block; color: inherit; font-weight: 600; text-decoration: none; }
+.model img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; margin-bottom: 10px; border-radius: 6px; background: var(--line); }
+.model a:hover span { color: var(--accent); text-decoration: underline; text-underline-offset: 4px; }
+
+footer { margin-top: 64px; font-size: 15px; }
