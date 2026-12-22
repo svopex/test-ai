@@ -18,6 +18,12 @@ const TESTS = [
         ]
       },
       {
+        name: 'Sonnet 5.6',
+        versions: [
+          { name: 'extra high', file: '1_sonnet5.6_starship', duration: '27 min 7 s' }
+        ]
+      },
+      {
         name: 'Opus 5.6',
         versions: [
           { name: 'extra high', file: '1_opus5.6_starship', duration: '28 min 28 s' }

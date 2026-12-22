@@ -1,0 +1,3447 @@
+<!doctype html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Starship · přenos startu a zachycení Super Heavy</title>
+<meta name="description" content="Procedurální 3D simulace startu rakety Starship a zachycení prvního stupně rameny věže.">
+<style>
+/* Přenosová grafika se škáluje podle šířky i výšky okna. */
+:root {
+  --text: #f3f6f8;
+  --muted: #a9b6c0;
+  --panel: rgba(6, 10, 14, .62);
+  --live: #e0242f;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body { width: 100%; height: 100%; overflow: hidden; background: #000; }
+
+body {
+  color: var(--text);
+  font-family: "Avenir Next", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: clamp(8px, min(1.05vw, 1.9vh), 22px);
+  font-variant-numeric: tabular-nums;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+#view { display: block; width: 100%; height: 100%; }
+
+.hud { position: fixed; inset: 0; pointer-events: none; text-shadow: 0 1px 3px rgba(0, 0, 0, .75); }
+
+/* Horní lišta: označení přenosu a kamery. */
+.broadcast { position: absolute; top: 1.6em; left: 1.8em; display: flex; align-items: center; gap: .9em; }
+.live { display: inline-flex; align-items: center; gap: .45em; padding: .22em .7em; border-radius: .25em; background: var(--live); font-weight: 700; letter-spacing: .08em; text-shadow: none; }
+.live::before { content: ""; width: .55em; height: .55em; border-radius: 50%; background: #fff; animation: pulse 1.4s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .25; } }
+.broadcast h1 { font-size: 1.25em; font-weight: 700; letter-spacing: .04em; line-height: 1.15; }
+.broadcast p { color: var(--muted); font-size: .85em; text-shadow: 0 1px 3px #000; }
+
+.camera { position: absolute; top: 1.7em; right: 1.8em; text-align: right; line-height: 1.45; }
+#cameraName { font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+#warp { color: #ffd27a; font-size: .9em; letter-spacing: .05em; }
+#signal { visibility: hidden; color: var(--muted); font-size: .8em; letter-spacing: .1em; }
+#signal.visible { visibility: visible; }
+
+/* Komentář přenosu nad spodní lištou. */
+.caption { position: absolute; left: 50%; bottom: 13.6em; transform: translate(-50%, .6em); width: max-content; max-width: min(92vw, 52em); padding: .55em 1.1em; border-left: .22em solid var(--live); background: var(--panel); text-align: center; font-size: 1.08em; font-weight: 500; opacity: 0; transition: opacity .35s, transform .35s; }
+.caption.visible { opacity: 1; transform: translate(-50%, 0); }
+
+/* Spodní lišta s telemetrií. */
+.dashboard { position: absolute; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: end; gap: 1.5em; padding: 2.6em 1.8em 1.1em; background: linear-gradient(to top, rgba(0, 0, 0, .84) 0%, rgba(0, 0, 0, .6) 55%, rgba(0, 0, 0, 0) 100%); }
+.telemetry { display: grid; grid-template-columns: 8.2em 13em; column-gap: 1.1em; align-items: center; }
+.telemetry.right { grid-template-columns: 13em 8.2em; text-align: right; }
+.engines { width: 8.2em; height: 8.2em; }
+.engine-ring { fill: rgba(255, 255, 255, .05); stroke: rgba(255, 255, 255, .35); stroke-width: 1.2; }
+.engine { fill: rgba(255, 255, 255, .14); stroke: rgba(255, 255, 255, .35); stroke-width: .8; }
+.engine.on { fill: #fff; stroke: #fff; }
+.telemetry h2 { margin-bottom: .2em; font-size: 1em; font-weight: 700; letter-spacing: .14em; }
+.readout { display: grid; grid-template-columns: 1fr 5.4em 3em; align-items: baseline; column-gap: .5em; text-align: left; }
+.readout span:first-child, .readout span:last-child { color: var(--muted); font-size: .78em; letter-spacing: .08em; }
+.readout strong { font-size: 1.55em; font-weight: 600; text-align: right; line-height: 1.25; }
+.tank { display: grid; grid-template-columns: 2.6em 1fr; align-items: center; gap: .5em; margin-top: .25em; color: var(--muted); font-size: .72em; letter-spacing: .08em; text-align: left; }
+.tank svg { width: 100%; height: .55em; }
+.tank .tank-back { fill: rgba(255, 255, 255, .18); }
+.tank .tank-level { fill: #fff; }
+
+.mission { min-width: 0; text-align: center; }
+#clock { display: block; font-size: 2.7em; font-weight: 600; letter-spacing: .03em; line-height: 1.2; }
+.phase { color: var(--muted); font-size: .78em; letter-spacing: .3em; }
+#timeline { display: block; width: 100%; max-width: 62em; margin: .5em auto 0; pointer-events: auto; cursor: pointer; }
+.track { fill: rgba(255, 255, 255, .25); }
+.progress { fill: #fff; }
+.mark { fill: #1a2026; stroke: rgba(255, 255, 255, .7); stroke-width: 1.5; }
+.mark.passed { fill: #fff; }
+.mark-label { fill: var(--muted); font-size: 11px; letter-spacing: .08em; text-anchor: middle; }
+.mark-label.passed { fill: #fff; }
+.head { fill: var(--live); stroke: #fff; stroke-width: 2; }
+
+/* Ovládání se ukáže jen při pohybu myší nebo stisku klávesy. */
+.controls { position: fixed; top: 6.4em; right: 1.8em; display: flex; flex-direction: column; align-items: stretch; gap: .4em; opacity: 0; pointer-events: none; transition: opacity .3s; }
+.active .controls, .controls:focus-within { opacity: 1; pointer-events: auto; }
+button, select { padding: .5em .9em; border: 1px solid rgba(255, 255, 255, .28); border-radius: .35em; background: var(--panel); color: var(--text); font: inherit; cursor: pointer; }
+button:hover, select:hover { background: rgba(30, 42, 54, .9); }
+button:focus-visible, select:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+option { color: #000; }
+.hint { color: var(--muted); font-size: .75em; line-height: 1.5; text-align: right; text-shadow: 0 1px 3px #000; }
+
+.sound-prompt { position: fixed; top: 6.4em; left: 1.8em; font-weight: 600; }
+.sound-prompt.hidden { display: none; }
+
+.overlay { position: fixed; inset: 0; display: none; place-content: center; justify-items: center; gap: 1em; padding: 2em; background: rgba(0, 0, 0, .45); text-align: center; font-size: 1.3em; }
+.overlay.visible { display: grid; }
+
+/* Čistý obraz bez grafiky a ovládání (klávesa H). */
+body.clean .hud, body.clean .controls, body.clean .sound-prompt, body.clean .overlay { display: none; }
+body:not(.active) { cursor: none; }
+
+@media (max-width: 900px), (max-aspect-ratio: 1/1) {
+  body { font-size: clamp(8px, 2.1vw, 14px); }
+  .dashboard { grid-template-columns: 1fr 1fr; }
+  .mission { grid-column: 1 / -1; grid-row: 1; }
+  .telemetry { grid-template-columns: 6em minmax(0, 13em); }
+  .telemetry.right { grid-template-columns: minmax(0, 13em) 6em; justify-content: end; }
+  .engines { width: 6em; height: 6em; }
+  .caption { bottom: 19em; }
+}
+</style>
+</head>
+<body>
+<canvas id="view" aria-label="3D přenos startu rakety Starship a zachycení stupně Super Heavy"></canvas>
+
+<!-- Přenosová grafika -->
+<div class="hud">
+  <div class="broadcast">
+    <span class="live">ŽIVĚ</span>
+    <div>
+      <h1>STARSHIP · ZKUŠEBNÍ LET</h1>
+      <p>Starbase, Texas · 3D simulace</p>
+    </div>
+  </div>
+  <div class="camera">
+    <div id="cameraName"></div>
+    <div id="signal">PŘÍMÝ SIGNÁL Z PALUBY</div>
+    <div id="warp"></div>
+  </div>
+  <div class="caption" id="caption" role="status"><span id="captionText"></span></div>
+
+  <div class="dashboard">
+    <section class="telemetry">
+      <svg class="engines" id="boosterEngines" viewBox="-50 -50 100 100" aria-label="Motory Super Heavy"></svg>
+      <div>
+        <h2>SUPER HEAVY</h2>
+        <div class="readout"><span>RYCHLOST</span><strong id="boosterSpeed">0</strong><span>km/h</span></div>
+        <div class="readout"><span>VÝŠKA</span><strong id="boosterAltitude">0</strong><span>km</span></div>
+        <div class="tank"><span>LOX</span><svg viewBox="0 0 120 6" preserveAspectRatio="none"><rect class="tank-back" width="120" height="6"/><rect class="tank-level" id="boosterLox" width="120" height="6"/></svg></div>
+        <div class="tank"><span>CH4</span><svg viewBox="0 0 120 6" preserveAspectRatio="none"><rect class="tank-back" width="120" height="6"/><rect class="tank-level" id="boosterMethane" width="120" height="6"/></svg></div>
+      </div>
+    </section>
+
+    <section class="mission">
+      <strong id="clock">T−00:00:15</strong>
+      <div class="phase">LETOVÝ ČAS</div>
+      <svg id="timeline" viewBox="0 0 1000 50" aria-label="Časová osa letu"></svg>
+    </section>
+
+    <section class="telemetry right">
+      <div>
+        <h2>STARSHIP</h2>
+        <div class="readout"><span>RYCHLOST</span><strong id="shipSpeed">0</strong><span>km/h</span></div>
+        <div class="readout"><span>VÝŠKA</span><strong id="shipAltitude">0</strong><span>km</span></div>
+        <div class="tank"><span>LOX</span><svg viewBox="0 0 120 6" preserveAspectRatio="none"><rect class="tank-back" width="120" height="6"/><rect class="tank-level" id="shipLox" width="120" height="6"/></svg></div>
+        <div class="tank"><span>CH4</span><svg viewBox="0 0 120 6" preserveAspectRatio="none"><rect class="tank-back" width="120" height="6"/><rect class="tank-level" id="shipMethane" width="120" height="6"/></svg></div>
+      </div>
+      <svg class="engines" id="shipEngines" viewBox="-50 -50 100 100" aria-label="Motory Starship"></svg>
+    </section>
+  </div>
+</div>
+
+<button class="sound-prompt" id="soundPrompt" type="button">🔊 Zapnout zvuk</button>
+
+<!-- Ovládání přehrávání -->
+<div class="controls">
+  <button id="playButton" type="button">Pauza</button>
+  <button id="restartButton" type="button">Od začátku</button>
+  <button id="soundButton" type="button">Zapnout zvuk</button>
+  <select id="cameraSelect" aria-label="Kamera"><option value="-1">0 · Automatická režie</option></select>
+  <button id="hudButton" type="button">Skrýt grafiku</button>
+  <button id="fullscreenButton" type="button">Celá obrazovka</button>
+  <div class="hint">mezerník pauza · ← → posun<br>0–7 kamery · H grafika · M zvuk</div>
+</div>
+
+<div class="overlay" id="replay">
+  <p>Konec přenosu. Super Heavy je zpátky na věži.</p>
+  <button id="replayButton" type="button">Přehrát znovu</button>
+</div>
+<div class="overlay" id="error" role="alert"></div>
+<noscript>Přenos potřebuje zapnutý JavaScript.</noscript>
+<script>
+'use strict';
+
+// ===========================================================================
+// Matematické pomůcky: vektory jako pole [x, y, z], matice 4×4 po sloupcích.
+// Svět: osa y míří vzhůru, +x na východ (nad moře), +z na jih. Jednotky metry.
+// ===========================================================================
+const TAU = Math.PI * 2;
+const DEG = Math.PI / 180;
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const saturate = v => clamp(v, 0, 1);
+const lerp = (a, b, k) => a + (b - a) * k;
+
+// Hladký přechod 0..1 mezi hranami a, b (a může být i větší než b).
+const smoothstep = (a, b, v) => {
+  const k = saturate((v - a) / (b - a));
+  return k * k * (3 - 2 * k);
+};
+
+const Vec = {
+  add: (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]],
+  sub: (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]],
+  scale: (a, s) => [a[0] * s, a[1] * s, a[2] * s],
+  // Násobek b přičtený k a (a + b * s).
+  mad: (a, b, s) => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s],
+  dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+  cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
+  length: a => Math.hypot(a[0], a[1], a[2]),
+  normalize: a => {
+    const l = Math.hypot(a[0], a[1], a[2]) || 1;
+    return [a[0] / l, a[1] / l, a[2] / l];
+  },
+  // Pravoúhlá báze kolmá ke směru forward; vrací [doprava, nahoru].
+  basis: (forward, hint) => {
+    const right = Vec.normalize(Vec.cross(forward, hint));
+    return [right, Vec.cross(right, forward)];
+  }
+};
+
+// Deterministický generátor náhodných čísel 0..1 (mulberry32), aby byl obraz opakovatelný.
+function createRandom(seed) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6D2B79F5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Plynulý jednorozměrný šum v rozsahu -1..1, používá se na chvění kamery a plamenů.
+function noise1(x) {
+  const i = Math.floor(x);
+  const f = x - i;
+  const hash = n => {
+    const s = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+    return (s - Math.floor(s)) * 2 - 1;
+  };
+  return lerp(hash(i), hash(i + 1), f * f * (3 - 2 * f));
+}
+
+const Mat4 = {
+  // Matice z bázových vektorů (sloupce) a posunu.
+  fromBasis(x, y, z, t) {
+    return new Float32Array([x[0], x[1], x[2], 0, y[0], y[1], y[2], 0, z[0], z[1], z[2], 0, t[0], t[1], t[2], 1]);
+  },
+
+  multiply(a, b) {
+    const out = new Float32Array(16);
+    for (let c = 0; c < 4; c++) {
+      for (let r = 0; r < 4; r++) {
+        out[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+      }
+    }
+    return out;
+  },
+
+  // Perspektivní projekce; hloubka se dopočítává logaritmicky ve fragment shaderu.
+  perspective(fovY, aspect, near, far) {
+    const f = 1 / Math.tan(fovY / 2);
+    const nf = 1 / (near - far);
+    return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]);
+  },
+
+  // Pravoúhlá projekce pro stínovou mapu.
+  ortho(half, near, far) {
+    return new Float32Array([1 / half, 0, 0, 0, 0, 1 / half, 0, 0, 0, 0, -2 / (far - near), 0, 0, 0, -(far + near) / (far - near), 1]);
+  },
+
+  // Pohledová matice pro kameru v počátku (svět se posílá relativně ke kameře).
+  view(forward, right, up) {
+    return new Float32Array([
+      right[0], up[0], -forward[0], 0,
+      right[1], up[1], -forward[1], 0,
+      right[2], up[2], -forward[2], 0,
+      0, 0, 0, 1
+    ]);
+  },
+
+  translate(t) {
+    return Mat4.fromBasis([1, 0, 0], [0, 1, 0], [0, 0, 1], t);
+  },
+
+  rotateY(angle) {
+    const c = Math.cos(angle);
+    const s = Math.sin(angle);
+    return Mat4.fromBasis([c, 0, -s], [0, 1, 0], [s, 0, c], [0, 0, 0]);
+  }
+};
+
+// ===========================================================================
+// Letový plán: trajektorie, orientace, motory, věž a události jako čisté funkce
+// času mise t (sekundy od startu). Díky tomu lze v přenosu libovolně přetáčet.
+// ===========================================================================
+const Mission = (() => {
+  const START = -15;
+  const END = 446;
+  const EARTH_RADIUS = 6371000;
+
+  // Rozměry sestavy v metrech.
+  const MOUNT_TOP = 20;
+  const BOOSTER_HEIGHT = 71;
+  const PIN_HEIGHT = 66;
+  const CATCH_BASE = 32;
+  const ARM_CATCH_HEIGHT = CATCH_BASE + PIN_HEIGHT;
+
+  const IGNITION = -3;
+  const MECO = 153;
+  const SHIP_IGNITION = 159;
+  const SEPARATION = 161;
+  const BOOSTBACK = 168;
+  const BOOSTBACK_END = 213;
+  const RING_JETTISON = 222;
+  const LANDING_BURN = 392;
+  const LANDING_THREE = 406;
+  const CATCH = 420;
+
+  // Počty motorů Super Heavy v prstencích (středový, vnitřní, vnější) a motorů lodi.
+  const BOOSTER_RINGS = [3, 10, 20];
+  const BOOSTER_ENGINE_COUNT = BOOSTER_RINGS[0] + BOOSTER_RINGS[1] + BOOSTER_RINGS[2];
+  const SHIP_ENGINE_COUNT = 6;
+
+  // Klíčové body prvního stupně [čas, hodnota, rychlost změny].
+  // x = vzdálenost po směru letu, h = výška paty stupně, z = boční odchylka při přiblížení.
+  const BOOSTER_X = [
+    [0, 0, 0], [10, 1, 0.5], [20, 25, 5], [35, 300, 40], [60, 3000, 200], [90, 12000, 420], [120, 30000, 800],
+    [153, 62000, 1230], [161, 72000, 1270], [168, 80800, 1230], [190, 96900, 270], [213, 93000, -610],
+    [236, 79000, -620], [290, 45800, -610], [330, 21660, -590], [350, 11500, -430], [370, 4800, -250],
+    [385, 2100, -130], [392, 1350, -100], [400, 560, -80], [406, 190, -45], [414, 6, -2.5], [420, 0, 0]
+  ];
+  const BOOSTER_H = [
+    [0, MOUNT_TOP, 0], [5, 60, 16], [10, 195, 36], [20, 720, 75], [35, 2500, 160], [60, 10000, 360], [90, 24000, 560],
+    [120, 42000, 620], [153, 62000, 620], [161, 67000, 600], [168, 71100, 580], [190, 82500, 450],
+    [213, 90800, 225], [236, 93500, 0], [290, 79500, -518], [330, 51100, -900], [350, 32000, -1000],
+    [370, 15000, -690], [385, 6300, -470], [392, 3300, -390], [400, 900, -150], [406, 330, -65],
+    [414, 90, -12], [420, CATCH_BASE, -1.2], [421.6, CATCH_BASE - 0.4, 0]
+  ];
+  const BOOSTER_Z = [
+    [0, 0, 0], [370, 0, 0], [392, 190, -4], [406, 45, -8], [414, 6, -2], [420, 0, 0]
+  ];
+  // Náklon od svislice směrem k +x [čas, radiány].
+  const BOOSTER_PITCH = [
+    [0, 0], [9, 0], [20, 0.05], [40, 0.28], [60, 0.5], [90, 0.75], [120, 0.95], [153, 1.1], [161, 1.12],
+    [164, 1.02], [169, 0.1], [174, -1.05], [178, -1.45], [213, -1.5], [228, -1.35], [262, -0.5], [300, 0.15],
+    [340, 0.46], [372, 0.4], [386, 0.22], [398, 0.14], [406, 0.09], [414, 0.02], [420, 0]
+  ];
+
+  // Kubická Hermitova interpolace klíčů [t, hodnota, derivace]; mimo rozsah drží krajní hodnotu.
+  function hermite(keys, t) {
+    if (t <= keys[0][0]) return keys[0][1];
+    const last = keys[keys.length - 1];
+    if (t >= last[0]) return last[1];
+    let i = 0;
+    while (t > keys[i + 1][0]) i++;
+    const [t0, p0, v0] = keys[i];
+    const [t1, p1, v1] = keys[i + 1];
+    const d = t1 - t0;
+    const s = (t - t0) / d;
+    const s2 = s * s;
+    const s3 = s2 * s;
+    return (2 * s3 - 3 * s2 + 1) * p0 + (s3 - 2 * s2 + s) * d * v0 + (-2 * s3 + 3 * s2) * p1 + (s3 - s2) * d * v1;
+  }
+
+  // Doplní ke klíčům [t, hodnota] tečny tak, aby křivka nepřekmitávala.
+  function withTangents(keys) {
+    return keys.map(([t, v], i) => {
+      const prev = keys[i - 1];
+      const next = keys[i + 1];
+      if (!prev || !next) return [t, v, 0];
+      const a = (v - prev[1]) / (t - prev[0]);
+      const b = (next[1] - v) / (next[0] - t);
+      return [t, v, a * b <= 0 ? 0 : (2 * a * b) / (a + b)];
+    });
+  }
+
+  const PITCH_KEYS = withTangents(BOOSTER_PITCH);
+
+  // Převod letových souřadnic (vzdálenost, výška) na svět se zakřivením Země.
+  const toWorld = (x, h, z) => [x, h - (x * x) / (2 * EARTH_RADIUS), z];
+
+  const axisFromPitch = pitch => [Math.sin(pitch), Math.cos(pitch), 0];
+
+  // Poloha paty Super Heavy a jeho orientace v čase t.
+  function booster(t) {
+    const x = hermite(BOOSTER_X, t);
+    let h = hermite(BOOSTER_H, t);
+    const z = hermite(BOOSTER_Z, t);
+    // Po dosednutí na ramena se stupeň ještě krátce zhoupne.
+    const sway = t > CATCH ? Math.sin((t - CATCH) * 2.3) * Math.exp(-(t - CATCH) * 0.35) : 0;
+    const pitch = hermite(PITCH_KEYS, t) + sway * 0.006;
+    h += sway * 0.12;
+    return { position: toWorld(x, h, z), downrange: x, height: h, pitch, axis: axisFromPitch(pitch) };
+  }
+
+  // Loď usazená na vrcholu Super Heavy v čase t.
+  function stacked(t) {
+    const b = booster(t);
+    return {
+      position: Vec.mad(b.position, b.axis, BOOSTER_HEIGHT),
+      downrange: b.downrange + b.axis[0] * BOOSTER_HEIGHT,
+      height: b.height + b.axis[1] * BOOSTER_HEIGHT,
+      pitch: b.pitch,
+      axis: b.axis
+    };
+  }
+
+  // Loď Starship: do oddělení sedí na Super Heavy, potom letí vlastní zrychlenou dráhou.
+  function ship(t) {
+    if (t < SEPARATION) return stacked(t);
+    const sep = stacked(SEPARATION);
+    const dt = t - SEPARATION;
+    const x = sep.downrange + 1270 * dt + 0.5 * 14 * dt * dt;
+    const h = sep.height + 600 * dt - 0.5 * 2 * dt * dt;
+    const pitch = lerp(sep.pitch, 1.52, smoothstep(0, 60, dt));
+    return { position: toWorld(x, h, 0), downrange: x, height: h, pitch, axis: axisFromPitch(pitch) };
+  }
+
+  // Rychlost v m/s z numerické derivace dráhy.
+  function speed(vehicle, t) {
+    const a = vehicle(t - 0.25);
+    const b = vehicle(t + 0.25);
+    return Math.hypot(b.downrange - a.downrange, b.height - a.height) / 0.5;
+  }
+
+  // Bod v místní soustavě vozidla (osa y = osa trupu) převedený do světa.
+  const toWorldFrom = (vehicle, [x, y, z]) => [
+    vehicle.position[0] + x * vehicle.axis[1] + y * vehicle.axis[0],
+    vehicle.position[1] - x * vehicle.axis[0] + y * vehicle.axis[1],
+    vehicle.position[2] + z
+  ];
+
+  // Zda hoří motor s pořadím i (nejdřív středové, pak vnitřní a vnější prstenec).
+  function boosterEngineLit(engines, i) {
+    const [center, inner] = BOOSTER_RINGS;
+    if (i < center) return i < engines.center;
+    return i < center + inner ? i - center < engines.inner : i - center - inner < engines.outer;
+  }
+
+  // Počty hořících motorů Super Heavy po prstencích a celkový tah 0..1.
+  function boosterEngines(t) {
+    const count = (center, inner, outer) => ({
+      center, inner, outer, total: center + inner + outer, fraction: (center + inner + outer) / BOOSTER_ENGINE_COUNT
+    });
+    const ramp = (from, to, n) => Math.round(saturate((t - from) / (to - from)) * n);
+    if (t < IGNITION) return count(0, 0, 0);
+    // Postupný zážeh těsně před startem.
+    if (t < 0) return count(ramp(-3, -2.5, 3), ramp(-2.5, -1.7, 10), ramp(-1.9, -0.6, 20));
+    if (t < 150) return count(3, 10, 20);
+    // Vypínání před horkým oddělením.
+    if (t < MECO) return count(3, 10 - ramp(151.3, MECO, 10), 20 - ramp(150, 151.8, 20));
+    if (t < BOOSTBACK) return count(3, 0, 0);
+    if (t < BOOSTBACK_END) return count(3, ramp(BOOSTBACK, BOOSTBACK + 1.6, 10), 0);
+    if (t < BOOSTBACK_END + 2) return count(3 - ramp(BOOSTBACK_END + 0.8, BOOSTBACK_END + 2, 3), 10 - ramp(BOOSTBACK_END, BOOSTBACK_END + 1.2, 10), 0);
+    if (t < LANDING_BURN) return count(0, 0, 0);
+    if (t < LANDING_THREE) return count(ramp(LANDING_BURN, LANDING_BURN + 0.6, 3), ramp(LANDING_BURN + 0.3, LANDING_BURN + 1.4, 10), 0);
+    if (t < CATCH + 0.7) return count(3, 10 - ramp(LANDING_THREE, LANDING_THREE + 1.2, 10), 0);
+    return count(0, 0, 0);
+  }
+
+  // Zážeh šesti motorů lodi ještě na stupni (horké oddělení).
+  const shipEngines = t => (t < SHIP_IGNITION ? 0 : Math.round(saturate((t - SHIP_IGNITION) / 1.2) * SHIP_ENGINE_COUNT));
+
+  // Zbývající pohonné látky v procentech.
+  const BOOSTER_FUEL = withTangents([
+    [-15, 100], [0, 100], [153, 13], [168, 12], [215, 4.5], [392, 4], [406, 2.2], [421, 1.1]
+  ]);
+  const SHIP_FUEL = withTangents([[-15, 100], [159, 100], [446, 34]]);
+  const boosterFuel = t => hermite(BOOSTER_FUEL, t);
+  const shipFuel = t => hermite(SHIP_FUEL, t);
+
+  // Výška a rozevření ramen věže („chopsticks“).
+  function arms(t) {
+    const height = lerp(116, ARM_CATCH_HEIGHT, smoothstep(330, 384, t));
+    // Před startem a při startu jsou ramena doširoka, při zachycení se svírají.
+    let open = lerp(38, 25, smoothstep(330, 384, t));
+    open = lerp(open, 0, smoothstep(410.5, 419.6, t));
+    return { height, open: open * DEG };
+  }
+
+  // Rameno rychlospojky lodi se před startem odklopí.
+  const quickDisconnect = t => smoothstep(-11, -6.5, t) * 42 * DEG;
+
+  // Události: časová osa (label) a komentář k přenosu (caption).
+  const EVENTS = [
+    { t: -15, caption: 'Tankování dokončeno. Super Heavy i Starship jsou připraveny ke startu.' },
+    { t: -9, caption: 'Rameno rychlospojky se odklápí. Letový ředitel potvrzuje: jsme GO.' },
+    { t: -3, caption: 'Zážeh — třiatřicet motorů Raptor nabíhá na plný tah.' },
+    { t: 0, label: 'START', caption: 'Liftoff! Starship se zvedá od startovací rampy.' },
+    { t: 9, caption: 'Sestava minula věž. Největší raketa světa je na cestě.' },
+    { t: 58, label: 'MAX-Q', caption: 'Max-Q — nejvyšší aerodynamické namáhání za celý let.' },
+    { t: 105, caption: 'Všech třiatřicet motorů běží. Telemetrie je v pořádku.' },
+    { t: 152, label: 'MECO', caption: 'MECO — Super Heavy vypíná motory, hoří už jen tři středové.' },
+    { t: 160, label: 'ODDĚLENÍ', caption: 'Horké oddělení! Starship zažíhá motory ještě na prvním stupni.' },
+    { t: 169, label: 'BOOSTBACK', caption: 'Super Heavy se otočil a zážehem míří zpátky ke Starbase.' },
+    { t: 198, caption: 'Letový ředitel povoluje pokus o zachycení stupně věží.' },
+    { t: 216, caption: 'Boostback dokončen. Dráha míří přímo na startovací věž.' },
+    { t: 222, caption: 'Odhození mezistupně pro horké oddělení potvrzeno.' },
+    { t: 236, caption: 'Super Heavy je v nejvyšším bodě dráhy, přes 90 kilometrů.' },
+    { t: 336, label: 'NÁVRAT', caption: 'Stupeň vstupuje do hustých vrstev atmosféry, motory napřed.' },
+    { t: 376, caption: 'Booster brzdí o vzduch. Za chvíli uslyšíme sonické třesky.' },
+    { t: 391, label: 'BRZDĚNÍ', caption: 'Přistávací zážeh! Třináct motorů prudce brzdí.' },
+    { t: 406, caption: 'Přechod na tři středové motory. Ramena čekají.' },
+    { t: 420, label: 'ZACHYCENÍ', caption: 'ZACHYCENO! Věž drží Super Heavy v ramenou. Neuvěřitelné!' },
+    { t: 433, caption: 'Starship mezitím pokračuje dál ke své suborbitální dráze.' }
+  ];
+
+  // Zrychlení přehrávání v klidných úsecích letu [od času, násobek].
+  const WARP = [[START, 1], [17, 2], [46, 5], [146, 1], [182, 3], [214, 2], [236, 8], [368, 3], [384, 1]];
+  const rateAt = t => WARP.reduce((rate, [from, value]) => (t >= from ? value : rate), 1);
+
+  // Převod času mise na čas přehrávání a zpět (pro časovou osu).
+  function toPlayback(t) {
+    let total = 0;
+    for (let i = 0; i < WARP.length; i++) {
+      const [from, rate] = WARP[i];
+      const to = i + 1 < WARP.length ? WARP[i + 1][0] : END;
+      total += clamp(t - from, 0, to - from) / rate;
+    }
+    return total;
+  }
+
+  function fromPlayback(p) {
+    let rest = p;
+    for (let i = 0; i < WARP.length; i++) {
+      const [from, rate] = WARP[i];
+      const to = i + 1 < WARP.length ? WARP[i + 1][0] : END;
+      const length = (to - from) / rate;
+      if (rest <= length) return from + rest * rate;
+      rest -= length;
+    }
+    return END;
+  }
+
+  return {
+    START, END, EARTH_RADIUS, MOUNT_TOP, BOOSTER_HEIGHT, PIN_HEIGHT, SEPARATION, RING_JETTISON, CATCH,
+    BOOSTER_RINGS, BOOSTER_ENGINE_COUNT, SHIP_ENGINE_COUNT,
+    EVENTS, booster, ship, speed, toWorldFrom, boosterEngines, boosterEngineLit, shipEngines, boosterFuel,
+    shipFuel, arms, quickDisconnect, rateAt, toPlayback, fromPlayback
+  };
+})();
+
+// ===========================================================================
+// Procedurální geometrie. Vrchol: pozice(3), normála(3), materiál(1), vzorové
+// souřadnice(2) — výška a obvodová délka v metrech pro textury ve shaderu.
+// ===========================================================================
+const MAT = {
+  STEEL: 0, TILES: 1, DARK_METAL: 2, NOZZLE_CENTER: 3, NOZZLE_INNER: 4, NOZZLE_OUTER: 5, WHITE: 6, TOWER: 7,
+  CONCRETE: 8, BLACK: 9, RED_LIGHT: 10, VEGETATION: 11, BUILDING: 12, NOZZLE_SHIP: 13, CAR: 14
+};
+
+const FLOATS_PER_VERTEX = 9;
+
+// Vodorovný směr od osy (radial) a směr kolmý k němu (tangent) pro azimut phi.
+const radialFrame = phi => ({
+  radial: [Math.cos(phi), 0, Math.sin(phi)],
+  tangent: [-Math.sin(phi), 0, Math.cos(phi)]
+});
+
+class MeshBuilder {
+  constructor() {
+    this.data = [];
+  }
+
+  vertex(p, n, mat, u = 0, v = 0) {
+    this.data.push(p[0], p[1], p[2], n[0], n[1], n[2], mat, u, v);
+  }
+
+  // Čtyřúhelník se společnou normálou; body jdou po obvodu.
+  quad(p0, p1, p2, p3, mat, normal) {
+    const n = normal || Vec.normalize(Vec.cross(Vec.sub(p1, p0), Vec.sub(p3, p0)));
+    for (const p of [p0, p1, p2, p0, p2, p3]) this.vertex(p, n, mat, p[1], p[0] + p[2]);
+  }
+
+  // Kvádr daný středem a třemi polovičními osami.
+  orientedBox(center, ax, ay, az, mat) {
+    const corner = (i, j, k) => Vec.mad(Vec.mad(Vec.mad(center, ax, i), ay, j), az, k);
+    const faces = [
+      [[1, -1, -1], [1, 1, -1], [1, 1, 1], [1, -1, 1], ax, 1],
+      [[-1, -1, -1], [-1, -1, 1], [-1, 1, 1], [-1, 1, -1], ax, -1],
+      [[-1, 1, -1], [-1, 1, 1], [1, 1, 1], [1, 1, -1], ay, 1],
+      [[-1, -1, -1], [1, -1, -1], [1, -1, 1], [-1, -1, 1], ay, -1],
+      [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1], az, 1],
+      [[-1, -1, -1], [-1, 1, -1], [1, 1, -1], [1, -1, -1], az, -1]
+    ];
+    for (const [a, b, c, d, axis, sign] of faces) {
+      const n = Vec.scale(Vec.normalize(axis), sign);
+      this.quad(corner(...a), corner(...b), corner(...c), corner(...d), mat, n);
+    }
+  }
+
+  // Osově zarovnaný kvádr o celkových rozměrech size.
+  box(center, size, mat) {
+    this.orientedBox(center, [size[0] / 2, 0, 0], [0, size[1] / 2, 0], [0, 0, size[2] / 2], mat);
+  }
+
+  // Nosník čtvercového (nebo obdélníkového) průřezu mezi dvěma body.
+  beam(from, to, width, mat, depth = width) {
+    const dir = Vec.sub(to, from);
+    const unit = Vec.normalize(dir);
+    const [side, up] = Vec.basis(unit, Math.abs(unit[1]) > 0.95 ? [1, 0, 0] : [0, 1, 0]);
+    this.orientedBox(Vec.mad(from, dir, 0.5), Vec.scale(dir, 0.5), Vec.scale(up, depth / 2), Vec.scale(side, width / 2), mat);
+  }
+
+  // Rotační plocha z profilu [[poloměr, výška], …]; matAt(phi, y) volí materiál pásu.
+  lathe(profile, segments, matAt, offset = [0, 0, 0]) {
+    const material = typeof matAt === 'function' ? matAt : () => matAt;
+    // Normály úseků profilu; u ostrých hran se nevyhlazují.
+    const faces = [];
+    for (let i = 0; i + 1 < profile.length; i++) {
+      const dr = profile[i + 1][0] - profile[i][0];
+      const dy = profile[i + 1][1] - profile[i][1];
+      const l = Math.hypot(dr, dy) || 1;
+      faces.push([dy / l, -dr / l]);
+    }
+    const smooth = (a, b) => {
+      if (!b || a[0] * b[0] + a[1] * b[1] < 0.8) return a;
+      const l = Math.hypot(a[0] + b[0], a[1] + b[1]);
+      return [(a[0] + b[0]) / l, (a[1] + b[1]) / l];
+    };
+    for (let i = 0; i < faces.length; i++) {
+      const n0 = smooth(faces[i], faces[i - 1]);
+      const n1 = smooth(faces[i], faces[i + 1]);
+      const [r0, y0] = profile[i];
+      const [r1, y1] = profile[i + 1];
+      for (let s = 0; s < segments; s++) {
+        const phi0 = (s / segments) * TAU;
+        const phi1 = ((s + 1) / segments) * TAU;
+        const mat = material((phi0 + phi1) / 2, (y0 + y1) / 2);
+        const point = (r, y, phi) => [offset[0] + r * Math.cos(phi), offset[1] + y, offset[2] + r * Math.sin(phi)];
+        const normal = (n, phi) => [n[0] * Math.cos(phi), n[1], n[0] * Math.sin(phi)];
+        const emit = (r, y, n, phi) => this.vertex(point(r, y, phi), normal(n, phi), mat, y, phi * 4.5);
+        emit(r0, y0, n0, phi0);
+        emit(r1, y1, n1, phi0);
+        emit(r1, y1, n1, phi1);
+        emit(r0, y0, n0, phi0);
+        emit(r1, y1, n1, phi1);
+        emit(r0, y0, n0, phi1);
+      }
+    }
+  }
+
+  // Trubka libovolného směru mezi dvěma body (potrubí, ležaté nádrže).
+  tube(from, to, radius, segments, mat) {
+    const axis = Vec.normalize(Vec.sub(to, from));
+    const [side, up] = Vec.basis(axis, Math.abs(axis[1]) > 0.95 ? [1, 0, 0] : [0, 1, 0]);
+    for (let s = 0; s < segments; s++) {
+      const ring = k => {
+        const phi = (k / segments) * TAU;
+        return Vec.add(Vec.scale(side, Math.cos(phi)), Vec.scale(up, Math.sin(phi)));
+      };
+      const n0 = ring(s);
+      const n1 = ring(s + 1);
+      const a = Vec.mad(from, n0, radius);
+      const b = Vec.mad(to, n0, radius);
+      const c = Vec.mad(to, n1, radius);
+      const d = Vec.mad(from, n1, radius);
+      this.quad(a, b, c, d, mat, Vec.normalize(Vec.add(n0, n1)));
+      this.vertex(from, Vec.scale(axis, -1), mat);
+      this.vertex(a, Vec.scale(axis, -1), mat);
+      this.vertex(d, Vec.scale(axis, -1), mat);
+      this.vertex(to, axis, mat);
+      this.vertex(b, axis, mat);
+      this.vertex(c, axis, mat);
+    }
+  }
+
+  // Válec s víčky stojící na bodě base.
+  cylinder(base, radius, height, segments, mat) {
+    this.lathe([[0, 0], [radius, 0], [radius, height], [0, height]], segments, mat, base);
+  }
+
+  // Deska vytažená z mnohoúhelníku v rovině (vzdálenost od osy, výška) pod azimutem phi.
+  plate(outline, phi, thickness, matFront, matBack = matFront) {
+    const { radial, tangent } = radialFrame(phi);
+    const at = ([r, y], side) => Vec.add(Vec.add(Vec.scale(radial, r), [0, y, 0]), Vec.scale(tangent, side * thickness / 2));
+    for (let i = 1; i + 1 < outline.length; i++) {
+      for (const [side, mat] of [[1, matFront], [-1, matBack]]) {
+        for (const p of [outline[0], outline[i], outline[i + 1]]) {
+          this.vertex(at(p, side), Vec.scale(tangent, side), mat, p[1], p[0]);
+        }
+      }
+    }
+    outline.forEach((p, i) => {
+      const q = outline[(i + 1) % outline.length];
+      this.quad(at(p, -1), at(q, -1), at(q, 1), at(p, 1), matFront);
+    });
+  }
+
+  build() {
+    return new Float32Array(this.data);
+  }
+}
+
+// ===========================================================================
+// Modely: Super Heavy, mezistupeň, Starship, věž s rameny, startovací stůl
+// a okolí areálu. Vše vzniká z primitiv, bez externích souborů.
+// ===========================================================================
+const Models = (() => {
+  // Rozmístění motorů v rovině paty stupně [x, z].
+  const ringPositions = (count, radius, start = 0) =>
+    Array.from({ length: count }, (_, i) => {
+      const phi = start + (i / count) * TAU;
+      return [Math.cos(phi) * radius, Math.sin(phi) * radius];
+    });
+
+  // Pořadí odpovídá prstencům z letového plánu: středové, vnitřní, vnější.
+  const [CENTER_COUNT, INNER_COUNT, OUTER_COUNT] = Mission.BOOSTER_RINGS;
+  const BOOSTER_ENGINES = [
+    ...ringPositions(CENTER_COUNT, 0.95, Math.PI / 2),
+    ...ringPositions(INNER_COUNT, 2.45, 0.1),
+    ...ringPositions(OUTER_COUNT, 3.9, 0)
+  ];
+  // Tři motory pro hladinu moře a tři vakuové.
+  const SHIP_ENGINES = [...ringPositions(3, 1.1, Math.PI / 2), ...ringPositions(3, 3.0, Math.PI / 6)];
+  // Typy trysek: profil zvonu a umístění a velikost plamene, který z něj vychází.
+  const ENGINE_TYPES = {
+    booster: { profile: [[0.2, 0.4], [0.36, -0.1], [0.52, -0.8], [0.65, -1.85]], jetY: -1.8, jetRadius: 0.66 },
+    seaLevel: { profile: [[0.25, 0.5], [0.45, 0], [0.66, -1.7]], jetY: -1.65, jetRadius: 0.66, jetLength: 8 },
+    vacuum: { profile: [[0.3, 0.5], [0.72, -0.5], [1.18, -2.0]], jetY: -1.95, jetRadius: 1.15, jetLength: 11 }
+  };
+  const shipEngineType = i => (i < 3 ? ENGINE_TYPES.seaLevel : ENGINE_TYPES.vacuum);
+  // Horní okraj trupu stupně pod mezistupněm.
+  const HULL_TOP = Mission.BOOSTER_HEIGHT - 2;
+  // Tvar silnice k areálu; stejné hodnoty používá i shader terénu.
+  const ROAD = { z: 215, amplitude: 45, frequency: 0.0032 };
+
+  const TOWER_Z = -19;
+  const TOWER_HEIGHT = 146;
+  const ARM_PIVOT_X = 6.6;
+  const ARM_PIVOT_Z = -11.8;
+  const QD_PIVOT = [-5.5, 95, -12.5];
+
+  function nozzle(mesh, [x, z], profile, mat) {
+    mesh.lathe(profile, 18, mat, [x, 0, z]);
+  }
+
+  // Mřížové kormidlo: vodorovný rošt vyložený z trupu pod azimutem phi.
+  function gridFin(mesh, phi, y) {
+    const { radial, tangent } = radialFrame(phi);
+    const at = (r, w) => [radial[0] * r + tangent[0] * w, y, radial[2] * r + tangent[2] * w];
+    const bar = (a, b, width) => mesh.beam(a, b, width, MAT.DARK_METAL, 1.15);
+    for (let i = 0; i <= 6; i++) bar(at(4.8, -1.8 + i * 0.6), at(8.3, -1.8 + i * 0.6), i % 6 === 0 ? 0.22 : 0.09);
+    for (let i = 0; i <= 6; i++) bar(at(4.8 + i * 0.583, -1.8), at(4.8 + i * 0.583, 1.8), i % 6 === 0 ? 0.22 : 0.09);
+    mesh.beam(at(4.3, 0), at(4.9, 0), 2.4, MAT.DARK_METAL, 1.4);
+  }
+
+  function booster() {
+    const mesh = new MeshBuilder();
+    mesh.lathe([[4.53, 0], [4.53, 1.5]], 72, MAT.DARK_METAL);
+    mesh.lathe([[4.5, 1.5], [4.5, HULL_TOP]], 72, MAT.STEEL);
+    mesh.lathe([[0, 0.25], [4.5, 0.25]], 48, MAT.BLACK);
+    mesh.lathe([[4.5, HULL_TOP - 0.1], [0, HULL_TOP + 0.3]], 48, MAT.DARK_METAL);
+
+    // Svislé kabelové kanály po plášti.
+    for (const phi of [200 * DEG, 20 * DEG]) {
+      mesh.plate([[4.4, 2], [4.78, 2], [4.78, 66], [4.4, 67]], phi, 0.55, MAT.STEEL);
+    }
+    // Aerodynamické lišty (chines) v zadní části.
+    for (let i = 0; i < 4; i++) {
+      const phi = (45 + i * 90) * DEG;
+      mesh.plate([[4.3, 0.4], [5.5, 0.4], [5.5, 13], [4.4, 22]], phi, 1.3, MAT.STEEL);
+      gridFin(mesh, phi, 61);
+    }
+    // Čepy, za které stupeň dosedne na ramena.
+    for (const side of [-1, 1]) {
+      mesh.box([side * 5.05, Mission.PIN_HEIGHT + 0.45, 0], [1.6, 0.9, 0.9], MAT.DARK_METAL);
+      mesh.box([side * 4.55, Mission.PIN_HEIGHT - 0.7, 0], [0.5, 1.8, 1.4], MAT.DARK_METAL);
+    }
+
+    BOOSTER_ENGINES.forEach((p, i) => {
+      const mat = i < CENTER_COUNT ? MAT.NOZZLE_CENTER : i < CENTER_COUNT + INNER_COUNT ? MAT.NOZZLE_INNER : MAT.NOZZLE_OUTER;
+      nozzle(mesh, p, ENGINE_TYPES.booster.profile, mat);
+    });
+    return mesh.build();
+  }
+
+  // Ventilovaný mezistupeň pro horké oddělení, po boostbacku se odhazuje.
+  function hotStageRing() {
+    const mesh = new MeshBuilder();
+    const top = Mission.BOOSTER_HEIGHT;
+    mesh.lathe([[4.56, HULL_TOP], [4.56, HULL_TOP + 0.45]], 64, MAT.DARK_METAL);
+    mesh.lathe([[4.56, top - 0.45], [4.56, top]], 64, MAT.DARK_METAL);
+    for (let i = 0; i < 24; i++) {
+      const phi = (i / 24) * TAU;
+      mesh.plate([[4.2, HULL_TOP + 0.4], [4.58, HULL_TOP + 0.4], [4.58, top - 0.4], [4.2, top - 0.4]], phi, 0.42, MAT.DARK_METAL);
+    }
+    mesh.lathe([[4.2, HULL_TOP + 0.35], [2, HULL_TOP + 0.9], [0, HULL_TOP + 1.1]], 32, MAT.BLACK);
+    return mesh.build();
+  }
+
+  function ship() {
+    const mesh = new MeshBuilder();
+    // Tepelný štít pokrývá o něco více než polovinu obvodu obrácenou k jihu (+z).
+    const hull = phi => (Math.sin(phi) > -0.12 ? MAT.TILES : MAT.STEEL);
+    const profile = [[4.5, 0], [4.5, 34]];
+    for (let i = 1; i <= 14; i++) {
+      const k = i / 14;
+      const eased = 1 - Math.pow(1 - k, 1.5);
+      profile.push([4.5 * Math.pow(Math.max(0, 1 - eased * eased), 0.8), 34 + 16 * eased]);
+    }
+    mesh.lathe(profile, 72, hull);
+    mesh.lathe([[0, 0.2], [4.5, 0.2]], 48, MAT.BLACK);
+
+    // Zadní a přední klapky po stranách; černá strana vždy míří na tepelný štít.
+    const aft = [[4.3, 0.8], [8.5, 1.4], [8.5, 8.4], [4.4, 14.5]];
+    const forward = [[3.6, 34.8], [6.7, 35.6], [6.3, 40], [2.7, 44.6]];
+    for (const [outline, thickness] of [[aft, 0.55], [forward, 0.4]]) {
+      mesh.plate(outline, 0, thickness, MAT.TILES, MAT.STEEL);
+      mesh.plate(outline, Math.PI, thickness, MAT.STEEL, MAT.TILES);
+    }
+
+    SHIP_ENGINES.forEach((p, i) => nozzle(mesh, p, shipEngineType(i).profile, MAT.NOZZLE_SHIP));
+    return mesh.build();
+  }
+
+  function tower() {
+    const mesh = new MeshBuilder();
+    const half = 6;
+    const corners = [[-half, TOWER_Z - half], [half, TOWER_Z - half], [half, TOWER_Z + half], [-half, TOWER_Z + half]];
+    const levels = 15;
+    const step = TOWER_HEIGHT / levels;
+
+    for (const [x, z] of corners) mesh.beam([x, 0, z], [x, TOWER_HEIGHT, z], 1.15, MAT.TOWER);
+    // Příčky a křížové výztuhy na všech čtyřech stěnách.
+    for (let level = 0; level < levels; level++) {
+      const y0 = level * step;
+      const y1 = y0 + step;
+      corners.forEach(([x, z], i) => {
+        const [nx, nz] = corners[(i + 1) % 4];
+        mesh.beam([x, y1, z], [nx, y1, nz], 0.5, MAT.TOWER);
+        mesh.beam([x, y0, z], [nx, y1, nz], 0.28, MAT.TOWER);
+        mesh.beam([nx, y0, nz], [x, y1, z], 0.28, MAT.TOWER);
+      });
+    }
+    // Plošiny se zábradlím.
+    for (const y of [step * 4, step * 8, step * 12, TOWER_HEIGHT]) {
+      for (const [dx, dz, w, d] of [[0, -half - 0.6, 14.4, 1.4], [0, half + 0.6, 14.4, 1.4], [-half - 0.6, 0, 1.4, 12], [half + 0.6, 0, 1.4, 12]]) {
+        mesh.box([dx, y, TOWER_Z + dz], [w, 0.3, d], MAT.TOWER);
+        mesh.box([dx, y + 1.2, TOWER_Z + dz], [w, 0.08, d], MAT.TOWER);
+      }
+    }
+    // Výtahová šachta, potrubí a bleskosvod s výstražnými světly.
+    mesh.box([0, TOWER_HEIGHT / 2, TOWER_Z - 3.5], [2.6, TOWER_HEIGHT, 2.6], MAT.TOWER);
+    for (const x of [-4.6, -3.6, 4.4]) mesh.tube([x, 0, TOWER_Z - 5.4], [x, TOWER_HEIGHT - 20, TOWER_Z - 5.4], 0.3, 8, MAT.WHITE);
+    mesh.box([0, TOWER_HEIGHT + 1.5, TOWER_Z], [9, 3, 9], MAT.TOWER);
+    mesh.beam([0, TOWER_HEIGHT, TOWER_Z], [0, TOWER_HEIGHT + 17, TOWER_Z], 0.45, MAT.TOWER);
+    for (const [x, z] of corners) mesh.box([x, TOWER_HEIGHT + 0.8, z], [0.7, 0.7, 0.7], MAT.RED_LIGHT);
+    mesh.box([0, TOWER_HEIGHT + 17, TOWER_Z], [0.8, 0.8, 0.8], MAT.RED_LIGHT);
+    return mesh.build();
+  }
+
+  // Vozík, který na věži nese obě ramena; výška 0 odpovídá horní hraně ramen.
+  function carriage() {
+    const mesh = new MeshBuilder();
+    for (const y of [-0.6, -3.4, -6.4]) mesh.box([0, y, -12.3], [15.4, 0.9, 1.1], MAT.TOWER);
+    for (const x of [-7.3, -3.5, 3.5, 7.3]) mesh.box([x, -3.5, -12.3], [0.8, 6.6, 0.9], MAT.DARK_METAL);
+    mesh.beam([-7, -6.4, -12], [-2, -0.6, -12], 0.5, MAT.TOWER);
+    mesh.beam([7, -6.4, -12], [2, -0.6, -12], 0.5, MAT.TOWER);
+    return mesh.build();
+  }
+
+  // Jedno rameno od čepu směrem +z; inward je posun nosníku k ose stupně.
+  function arm(inward) {
+    const mesh = new MeshBuilder();
+    mesh.box([inward, -0.45, 15], [1.1, 0.9, 30], MAT.TOWER);
+    mesh.box([inward, 0.06, 17], [0.55, 0.14, 25], MAT.BLACK);
+    mesh.box([inward, -3.1, 13], [0.8, 0.7, 26], MAT.TOWER);
+    for (let z = 0; z <= 26; z += 3.25) {
+      mesh.beam([inward, -3.1, z], [inward, -0.5, z], 0.35, MAT.TOWER);
+      if (z < 26) mesh.beam([inward, -3.1, z], [inward, -0.5, z + 3.25], 0.25, MAT.TOWER);
+    }
+    mesh.beam([inward, -3.1, 26], [inward, -0.5, 30], 0.6, MAT.TOWER);
+    mesh.box([inward * 0.4, -2, 0], [2.2, 5.2, 1.6], MAT.DARK_METAL);
+    mesh.box([inward, 0.2, 29.6], [0.5, 0.5, 0.5], MAT.RED_LIGHT);
+    return mesh.build();
+  }
+
+  function quickDisconnectArm() {
+    const mesh = new MeshBuilder();
+    const tip = [-QD_PIVOT[0], 0, -QD_PIVOT[2] - 5.6];
+    mesh.beam([0, 0.8, 0], [tip[0], 0.8, tip[2]], 0.5, MAT.TOWER);
+    mesh.beam([0, -0.8, 0], [tip[0], -0.8, tip[2]], 0.5, MAT.TOWER);
+    for (let k = 0; k < 1; k += 0.2) {
+      mesh.beam([tip[0] * k, -0.8, tip[2] * k], [tip[0] * (k + 0.2), 0.8, tip[2] * (k + 0.2)], 0.25, MAT.TOWER);
+    }
+    mesh.tube([0, 0, 0], [tip[0], 0, tip[2]], 0.35, 8, MAT.BLACK);
+    mesh.box(tip, [2.4, 2.6, 1.4], MAT.DARK_METAL);
+    return mesh.build();
+  }
+
+  function launchMount() {
+    const mesh = new MeshBuilder();
+    mesh.lathe([[5.25, 16.2], [10.4, 16.2], [10.4, 19.6], [9.6, 20], [5.25, 20], [5.25, 16.2]], 48, MAT.TOWER);
+    for (const [x, z] of ringPositions(6, 8.7, 0.3)) {
+      mesh.cylinder([x, 0, z], 1.35, 16.4, 16, MAT.CONCRETE);
+      mesh.cylinder([x, 0, z], 1.9, 1.2, 16, MAT.CONCRETE);
+    }
+    // Přidržovací čelisti a potrubí po obvodu stolu.
+    for (let i = 0; i < 20; i++) {
+      const phi = (i / 20) * TAU;
+      mesh.beam([Math.cos(phi) * 4.75, 20.05, Math.sin(phi) * 4.75], [Math.cos(phi) * 6.2, 20.6, Math.sin(phi) * 6.2], 0.6, MAT.DARK_METAL);
+      const next = phi + TAU / 20;
+      mesh.tube([Math.cos(phi) * 11, 17, Math.sin(phi) * 11], [Math.cos(next) * 11, 17, Math.sin(next) * 11], 0.35, 6, MAT.WHITE);
+    }
+    mesh.cylinder([0, 0, 0], 8, 0.5, 40, MAT.DARK_METAL);
+    return mesh.build();
+  }
+
+  // Tankovací hospodářství, světla, jeřáb, haly, auta a nízké křoví.
+  function site() {
+    const mesh = new MeshBuilder();
+    const random = createRandom(7);
+
+    // Stojaté kryogenní nádrže s kupolí a ležaté zásobníky.
+    for (let row = 0; row < 2; row++) {
+      for (let i = 0; i < 4; i++) {
+        const base = [-190 + i * 15, 0, -55 + row * 17];
+        mesh.lathe([[5.6, 0], [5.6, 24], [4.6, 26.2], [2.4, 27.4], [0, 27.7]], 24, MAT.WHITE, base);
+        mesh.lathe([[5.7, 11.8], [5.7, 12.3]], 24, MAT.TOWER, base);
+      }
+    }
+    for (let i = 0; i < 5; i++) {
+      mesh.tube([-185, 3.4, 8 + i * 7], [-160, 3.4, 8 + i * 7], 2.5, 16, MAT.WHITE);
+      for (const x of [-181, -164]) mesh.box([x, 0.8, 8 + i * 7], [1.2, 1.8, 3.4], MAT.CONCRETE);
+    }
+    // Potrubní most od nádrží k rampě.
+    for (const z of [-12, -10.8, -9.6]) mesh.tube([-150, 2.2, z], [-14, 2.2, z], 0.4, 8, MAT.WHITE);
+    for (let x = -150; x < -15; x += 9) mesh.box([x, 1, -10.8], [0.5, 2.2, 3.6], MAT.TOWER);
+
+    for (const [x, z] of [[-200, -80], [-110, -85], [-30, -80], [45, -60], [50, 40], [-20, 75], [-110, 80], [-205, 70]]) {
+      mesh.beam([x, 0, z], [x, 22, z], 0.45, MAT.TOWER);
+      mesh.box([x, 22, z], [2.4, 0.7, 0.7], MAT.WHITE);
+    }
+
+    // Pásový jeřáb s příhradovým výložníkem.
+    mesh.box([-96, 1.5, 62], [11, 3, 7], MAT.CAR);
+    for (const dz of [-0.8, 0.8]) mesh.beam([-94, 3, 62 + dz], [-72, 66, 62 + dz], 0.45, MAT.BUILDING);
+    for (let k = 0; k < 1; k += 0.07) {
+      mesh.beam([-94 + 22 * k, 3 + 63 * k, 61.2], [-94 + 22 * (k + 0.07), 3 + 63 * (k + 0.07), 62.8], 0.18, MAT.BUILDING);
+    }
+    mesh.beam([-72, 66, 62], [-72, 34, 62], 0.08, MAT.BLACK);
+
+    // Kontejnery a buňky u rampy.
+    for (let i = 0; i < 26; i++) {
+      const x = -130 + random() * 70;
+      const z = 30 + random() * 40;
+      mesh.box([x, 1.3, z], [6 + random() * 5, 2.6, 2.5], random() > 0.5 ? MAT.WHITE : MAT.BUILDING);
+    }
+
+    // Vzdálený výrobní areál s montážními halami.
+    for (const [x, z, w, h, d] of [[-2850, 560, 46, 96, 40], [-2790, 640, 40, 78, 34], [-2960, 470, 60, 52, 34]]) {
+      mesh.box([x, h / 2, z], [w, h, d], MAT.BUILDING);
+      mesh.box([x, h + 1, z], [w + 1, 2, d + 1], MAT.TOWER);
+    }
+    for (let i = 0; i < 9; i++) {
+      const x = -3100 + random() * 380;
+      const z = 300 + random() * 500;
+      mesh.box([x, 7, z], [34 + random() * 50, 14, 24], MAT.WHITE);
+    }
+
+    // Auta a přívěsy podél silnice (stejný tvar silnice používá shader terénu).
+    for (let i = 0; i < 46; i++) {
+      const x = -1500 + random() * 1100;
+      const z = roadZ(x) + (random() > 0.5 ? 6.5 : -6.5);
+      mesh.box([x, 0.8, z], [4.8, 1.1, 2], random() > 0.45 ? MAT.WHITE : MAT.CAR);
+      mesh.box([x - 0.4, 1.65, z], [2.4, 0.7, 1.9], MAT.BLACK);
+    }
+
+    return mesh.build();
+  }
+
+  // Trsy vegetace jako zploštělé osmistěny.
+  function bushes() {
+    const mesh = new MeshBuilder();
+    const random = createRandom(19);
+    let placed = 0;
+    while (placed < 3200) {
+      const r = 60 + Math.pow(random(), 1.3) * 1300;
+      const a = random() * TAU;
+      const x = Math.cos(a) * r;
+      const z = Math.sin(a) * r;
+      const onApron = x > -240 && x < 65 && z > -100 && z < 90;
+      if (onApron || Math.abs(z - roadZ(x)) < 14 || x > 300) continue;
+      placed++;
+      const s = 0.5 + random() * random() * 2.2;
+      const top = [x, s * (0.38 + random() * 0.3), z];
+      // Nepravidelný šestiúhelníkový obrys působí přirozeněji než čtverec.
+      const ring = Array.from({ length: 6 }, (_, i) => {
+        const radius = s * (0.7 + random() * 0.6);
+        return [x + Math.cos((i / 6) * TAU) * radius, s * 0.16, z + Math.sin((i / 6) * TAU) * radius];
+      });
+      ring.forEach((p, i) => {
+        const q = ring[(i + 1) % 6];
+        const out = Vec.normalize([(p[0] + q[0]) / 2 - x, s * 0.7, (p[2] + q[2]) / 2 - z]);
+        for (const v of [p, q, top]) mesh.vertex(v, out, MAT.VEGETATION);
+        for (const v of [p, q, [x, 0, z]]) mesh.vertex(v, out, MAT.VEGETATION);
+      });
+    }
+    return mesh.build();
+  }
+
+  // Osa silnice vedoucí k areálu.
+  function roadZ(x) {
+    return ROAD.z + ROAD.amplitude * Math.sin(x * ROAD.frequency);
+  }
+
+  // Jednotkový plamen trysky: kužel od y = 0 dolů k y = -1.
+  function jet() {
+    const mesh = new MeshBuilder();
+    mesh.lathe([[0.04, -1], [0.3, -0.78], [0.72, -0.5], [0.98, -0.22], [1, -0.08], [0.82, 0]], 14, MAT.BLACK);
+    return mesh.build();
+  }
+
+  // Jednotková krychle -1..1, ve shaderu se natáhne na obálku vlečky.
+  function cube() {
+    const mesh = new MeshBuilder();
+    mesh.box([0, 0, 0], [2, 2, 2], MAT.BLACK);
+    return mesh.build();
+  }
+
+  return {
+    BOOSTER_ENGINES, SHIP_ENGINES, ENGINE_TYPES, shipEngineType, ARM_PIVOT_X, ARM_PIVOT_Z, QD_PIVOT, ROAD,
+    booster, hotStageRing, ship, tower, carriage, arm, quickDisconnectArm, launchMount, site, bushes, jet, cube
+  };
+})();
+
+// ===========================================================================
+// Shadery (GLSL ES 3.0). Společné bloky se skládají prostým spojením řetězců.
+// ===========================================================================
+const Shaders = (() => {
+  // Číslo jako literál typu float v GLSL.
+  const float = v => (Number.isInteger(v) ? `${v}.0` : String(v));
+  // Parametry atmosféry: jediný zdroj pro shadery i barvu slunečního světla v JS.
+  const AIR = {
+    radius: Mission.EARTH_RADIUS, height: 100000, betaRayleigh: [5.8e-6, 13.56e-6, 33.1e-6], betaMie: 3.0e-6,
+    mieExtinction: 1.1, scaleRayleigh: 8000, scaleMie: 1200
+  };
+  const SHADOW_SIZE = 2048;
+
+  const HEADER = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+precision highp sampler2DShadow;
+const float PI = 3.14159265;
+float saturate(float v) { return clamp(v, 0.0, 1.0); }
+// Souřadnice mapy okolí (válcová projekce) pro směr d.
+vec2 equirect(vec3 d) {
+  return vec2(atan(d.z, d.x) / (2.0 * PI) + 0.5, asin(clamp(d.y, -1.0, 1.0)) / PI + 0.5);
+}
+`;
+
+  const AIR_CONSTANTS = `
+const float RG = ${float(AIR.radius)};
+const float ATMOSPHERE_HEIGHT = ${float(AIR.height)};
+const vec3 BETA_R = vec3(${AIR.betaRayleigh.map(float).join(', ')});
+const float BETA_M = ${float(AIR.betaMie)};
+const float MIE_EXTINCTION = ${float(AIR.mieExtinction)};
+const float HR = ${float(AIR.scaleRayleigh)};
+const float HM = ${float(AIR.scaleMie)};
+`;
+
+  // Stíny s vyhlazením 3×3; bias posouvá porovnávanou hloubku.
+  const SHADOW = `
+uniform sampler2DShadow u_shadow;
+uniform mat4 u_shadowMatrix;
+float shadowPcf(vec3 p, float bias) {
+  vec3 q = (u_shadowMatrix * vec4(p, 1.0)).xyz * 0.5 + 0.5;
+  if (any(lessThan(q, vec3(0.0))) || any(greaterThan(q, vec3(1.0)))) return 1.0;
+  float sum = 0.0;
+  for (int x = -1; x <= 1; x++)
+    for (int y = -1; y <= 1; y++)
+      sum += texture(u_shadow, vec3(q.xy + vec2(x, y) / ${float(SHADOW_SIZE)}, q.z - bias));
+  return sum / 9.0;
+}
+`;
+
+  // Hodnotový šum 2D/3D a fraktální šum, který sám tlumí detaily menší než pixel.
+  const NOISE = `
+float hash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+float hash13(vec3 p) {
+  p = fract(p * 0.1031);
+  p += dot(p, p.zyx + 31.32);
+  return fract((p.x + p.y) * p.z);
+}
+float vnoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash12(i), hash12(i + vec2(1.0, 0.0)), f.x),
+             mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float vnoise3(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(hash13(i), hash13(i + vec3(1, 0, 0)), f.x), mix(hash13(i + vec3(0, 1, 0)), hash13(i + vec3(1, 1, 0)), f.x), f.y),
+             mix(mix(hash13(i + vec3(0, 0, 1)), hash13(i + vec3(1, 0, 1)), f.x), mix(hash13(i + vec3(0, 1, 1)), hash13(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
+// footprint = velikost pixelu v jednotkách p
+float fbm(vec2 p, int octaves, float footprint) {
+  float sum = 0.0, amp = 0.5, freq = 1.0;
+  for (int i = 0; i < octaves; i++) {
+    float keep = saturate(1.5 - footprint * freq * 2.0);
+    sum += amp * (keep > 0.0 ? mix(0.5, vnoise(p * freq + float(i) * 19.7), keep) : 0.5);
+    amp *= 0.5;
+    freq *= 2.07;
+  }
+  return sum / (1.0 - amp * 2.0);
+}
+`;
+
+  // Atmosféra: jednorázový Rayleighův a Mieho rozptyl nad kulovou Zemí.
+  const ATMOSPHERE = AIR_CONSTANTS + `
+const float SUN_E = 21.0;
+uniform sampler2D u_lut;
+uniform vec3 u_sun;
+uniform vec3 u_camUp;
+uniform float u_camAlt;
+
+vec3 sunTransmittance(float alt, float mu) {
+  return textureLod(u_lut, vec2(mu * 0.5 + 0.5, sqrt(clamp(alt / ATMOSPHERE_HEIGHT, 0.0, 1.0))), 0.0).rgb;
+}
+// Výška bodu na paprsku z kamery, numericky stabilní i u povrchu.
+float altitudeAt(float t, float mu) {
+  float q = u_camAlt * (2.0 * RG + u_camAlt) + t * t + 2.0 * (RG + u_camAlt) * mu * t;
+  return q / (sqrt(max(RG * RG + q, 0.0)) + RG);
+}
+// Vzdálenost, ve které paprsek protne slupku ve výšce h; záporná = neprotne.
+float shellHit(float h, float mu) {
+  float b = (RG + u_camAlt) * mu;
+  float c = (u_camAlt - h) * (2.0 * RG + u_camAlt + h);
+  float d = b * b - c;
+  if (d < 0.0) return -1.0;
+  if (c < 0.0) return -b + sqrt(d);
+  return b < 0.0 ? c / (-b + sqrt(d)) : -1.0;
+}
+// Rozptýlené světlo do vzdálenosti tMax a propustnost téhož úseku.
+vec3 scatter(vec3 rd, float tMax, int steps, out vec3 transmittance) {
+  transmittance = vec3(1.0);
+  float mu = dot(u_camUp, rd);
+  float b = (RG + u_camAlt) * mu;
+  float d = b * b - (u_camAlt - ATMOSPHERE_HEIGHT) * (2.0 * RG + u_camAlt + ATMOSPHERE_HEIGHT);
+  if (d <= 0.0) return vec3(0.0);
+  float t0 = max(-b - sqrt(d), 0.0);
+  float t1 = min(-b + sqrt(d), tMax);
+  if (t1 <= t0) return vec3(0.0);
+  // U země se vzorky zhušťují ke kameře, z výšky jsou rovnoměrné.
+  float power = mix(2.0, 1.0, smoothstep(4000.0, 30000.0, u_camAlt));
+  float cosSun = dot(rd, u_sun);
+  float phaseR = 0.0596831 * (1.0 + cosSun * cosSun);
+  float g = 0.76;
+  float phaseM = 0.1193662 * (1.0 - g * g) * (1.0 + cosSun * cosSun) / ((2.0 + g * g) * pow(1.0 + g * g - 2.0 * g * cosSun, 1.5));
+  float camSun = dot(u_camUp, u_sun);
+  vec3 light = vec3(0.0);
+  float previous = t0;
+  for (int i = 0; i < steps; i++) {
+    float next = t0 + (t1 - t0) * pow(float(i + 1) / float(steps), power);
+    float t = 0.5 * (previous + next);
+    float ds = next - previous;
+    previous = next;
+    float h = max(altitudeAt(t, mu), 0.0);
+    float dR = exp(-h / HR), dM = exp(-h / HM);
+    float sunMu = ((RG + u_camAlt) * camSun + t * cosSun) / (RG + h);
+    vec3 sunT = sunTransmittance(h, sunMu);
+    vec3 extinction = BETA_R * dR + vec3(BETA_M * MIE_EXTINCTION) * dM;
+    vec3 step = exp(-extinction * ds);
+    // Poslední člen nahrazuje vícenásobný rozptyl.
+    vec3 source = sunT * (BETA_R * dR * phaseR + vec3(BETA_M * dM * phaseM) + (BETA_R * dR + vec3(BETA_M * dM)) * 0.022);
+    light += transmittance * source * SUN_E * ds * mix(vec3(1.0), sqrt(step), 0.8);
+    transmittance *= step;
+  }
+  return light;
+}
+`;
+
+  const FULLSCREEN_VS = HEADER + `
+out vec2 v_uv;
+void main() {
+  vec2 p = vec2(float((gl_VertexID & 1) << 2), float((gl_VertexID & 2) << 1)) - 1.0;
+  v_uv = p * 0.5 + 0.5;
+  gl_Position = vec4(p, 0.0, 1.0);
+}`;
+
+  // Předpočítaná propustnost atmosféry směrem ke Slunci.
+  const LUT_FS = HEADER + AIR_CONSTANTS + `
+in vec2 v_uv;
+out vec4 o_color;
+void main() {
+  float mu = v_uv.x * 2.0 - 1.0;
+  float alt = v_uv.y * v_uv.y * ATMOSPHERE_HEIGHT;
+  float r = RG + alt;
+  float b = r * mu;
+  if (mu < 0.0 && b * b - alt * (2.0 * RG + alt) > 0.0) { o_color = vec4(0.0, 0.0, 0.0, 1.0); return; }
+  float t1 = -b + sqrt(b * b - (alt - ATMOSPHERE_HEIGHT) * (2.0 * RG + alt + ATMOSPHERE_HEIGHT));
+  vec3 tau = vec3(0.0);
+  for (int i = 0; i < 64; i++) {
+    float t = (float(i) + 0.5) / 64.0 * t1;
+    float h = max(sqrt(r * r + t * t + 2.0 * r * mu * t) - RG, 0.0);
+    tau += (BETA_R * exp(-h / HR) + vec3(BETA_M * MIE_EXTINCTION) * exp(-h / HM)) * t1 / 64.0;
+  }
+  o_color = vec4(exp(-tau), 1.0);
+}`;
+
+  // Mapa okolí pro odrazy na nerezu a okolní světlo.
+  const ENV_FS = HEADER + NOISE + ATMOSPHERE + `
+in vec2 v_uv;
+out vec4 o_color;
+uniform vec3 u_camWorld;
+void main() {
+  float phi = (v_uv.x - 0.5) * 2.0 * PI;
+  float theta = (v_uv.y - 0.5) * PI;
+  vec3 rd = vec3(cos(theta) * cos(phi), sin(theta), cos(theta) * sin(phi));
+  float mu = dot(u_camUp, rd);
+  float tGround = mu < 0.0 ? shellHit(0.0, mu) : -1.0;
+  vec3 trans;
+  vec3 light = scatter(rd, tGround > 0.0 ? tGround : 1e9, 8, trans);
+  if (tGround > 0.0) {
+    vec3 p = u_camWorld + rd * tGround;
+    float sea = smoothstep(250.0, 450.0, p.x);
+    vec3 albedo = mix(vec3(0.19, 0.155, 0.09), vec3(0.03, 0.06, 0.09), sea) * (0.7 + 0.6 * vnoise(p.xz * 0.004));
+    float sunUp = max(dot(u_camUp, u_sun), 0.0);
+    light += trans * albedo * (sunTransmittance(0.0, sunUp) * SUN_E * 0.2 * sunUp / PI + vec3(0.14, 0.19, 0.3));
+  }
+  o_color = vec4(light, 1.0);
+}`;
+
+  // Obloha, terén, moře, mraky a vzdušná perspektiva nad vykreslenou geometrií.
+  const COMPOSITE_FS = HEADER + NOISE + ATMOSPHERE + SHADOW + `
+in vec2 v_uv;
+layout(location = 0) out vec4 o_color;
+layout(location = 1) out vec4 o_dist;
+uniform sampler2D u_color;
+uniform sampler2D u_depth;
+uniform sampler2D u_env;
+uniform vec3 u_camF, u_camR, u_camU;
+uniform vec2 u_tan;
+uniform float u_logFar, u_pixelAngle, u_time, u_scorch, u_wet;
+uniform vec3 u_camWorld;
+uniform vec3 u_lightPos, u_lightColor;
+
+float coastX(float z) {
+  return 330.0 + 140.0 * (vnoise(vec2(z * 0.004, 3.1)) - 0.5)
+    + 2600.0 * (vnoise(vec2(z * 0.00011, 9.7)) - 0.5) * smoothstep(900.0, 9000.0, abs(z));
+}
+float roadZ(float x) { return ${float(Models.ROAD.z)} + ${float(Models.ROAD.amplitude)} * sin(x * ${float(Models.ROAD.frequency)}); }
+// Zastoupení pásu o šířce 2*half vyhlazené na velikost pixelu.
+float band(float d, float half_, float fp) { return saturate((half_ - abs(d)) / max(fp, 0.05) + 0.5); }
+float rect(vec2 p, vec2 lo, vec2 hi, float fp) {
+  vec2 d = min(p - lo, hi - p);
+  return saturate(min(d.x, d.y) / max(fp, 0.05) + 0.5);
+}
+
+// Barva povrchu pevniny (albedo) a podíl vodní plochy.
+vec3 landAlbedo(vec2 p, float fp, out float water) {
+  float n1 = fbm(p * 0.0025, 5, fp * 0.0025);
+  float n2 = fbm(p * 0.018 + 17.0, 4, fp * 0.018);
+  float n3 = fbm(p * 0.21, 3, fp * 0.21);
+  vec3 color = mix(vec3(0.27, 0.215, 0.135), vec3(0.165, 0.135, 0.085), smoothstep(0.34, 0.68, n1));
+  color = mix(color, vec3(0.085, 0.098, 0.043), smoothstep(0.40, 0.70, n2) * 0.8);
+  color = mix(color, vec3(0.145, 0.14, 0.066), smoothstep(0.42, 0.72, fbm(p * 0.0075 + 5.0, 3, fp * 0.0075)) * 0.7);
+  color *= 0.74 + 0.52 * n3;
+  color *= 0.8 + 0.4 * fbm(p * 0.00021 + 3.0, 4, fp * 0.00021);
+  // Pole ve vnitrozemí.
+  float inland = smoothstep(-14000.0, -22000.0, p.x);
+  if (inland > 0.0) {
+    vec2 cell = floor(p / 780.0);
+    vec3 field = mix(vec3(0.07, 0.11, 0.035), vec3(0.27, 0.2, 0.11), hash12(cell));
+    color = mix(color, field, inland * saturate(1.5 - fp / 600.0) * step(0.35, hash12(cell + 7.0)));
+  }
+  float lagoon = fbm(p * 0.00055 + 31.0, 6, fp * 0.00055);
+  water = smoothstep(0.60, 0.615, lagoon) * (1.0 - smoothstep(-1500.0, -600.0, p.x));
+  // Říční tok jižně od areálu.
+  float river = p.y - 3300.0 - 1500.0 * (vnoise(vec2(p.x * 0.0009, 1.0)) - 0.5) - 520.0 * (vnoise(vec2(p.x * 0.0034, 5.0)) - 0.5)
+    - 190.0 * sin(p.x * 0.011 + 4.0 * vnoise(vec2(p.x * 0.0021, 2.0)));
+  water = max(water, band(river, 40.0 + 45.0 * vnoise(vec2(p.x * 0.006, 3.0)), fp));
+  return color;
+}
+
+vec3 skyReflection(vec3 dir, float lod) {
+  return textureLod(u_env, equirect(dir), lod).rgb;
+}
+
+vec3 waterColor(vec3 rd, vec3 p, vec3 up, float fp, vec3 sunLight, float shadow) {
+  // Sklon vln ze dvou vrstev šumu; vzdálené vlny se promění v drsnost hladiny.
+  vec2 q1 = p.xz * 0.11 + vec2(-u_time * 0.55, u_time * 0.18);
+  vec2 q2 = p.xz * 0.47 + vec2(u_time * 0.4, u_time * 0.9);
+  float k1 = saturate(1.4 - fp * 0.2), k2 = saturate(1.4 - fp * 0.9);
+  vec2 slope = vec2(0.0);
+  if (k1 > 0.0) slope += vec2(vnoise(q1) - vnoise(q1 + 3.7), vnoise(q1 + 11.3) - vnoise(q1 + 5.1)) * 0.13 * k1;
+  if (k2 > 0.0) slope += vec2(vnoise(q2) - vnoise(q2 + 2.9), vnoise(q2 + 8.3) - vnoise(q2 + 6.1)) * 0.085 * k2;
+  vec3 n = normalize(up + vec3(slope.x, 0.0, slope.y));
+  float rough = mix(0.12, 0.34, saturate(fp / 25.0));
+  float fresnel = 0.02 + 0.55 * pow(1.0 - saturate(dot(n, -rd)), 5.0);
+  vec3 reflected = reflect(rd, n);
+  reflected.y = max(reflected.y, 0.02);
+  vec3 h = normalize(u_sun - rd);
+  float a = rough * rough;
+  float nh = saturate(dot(n, h));
+  float denom = nh * nh * (a * a - 1.0) + 1.0;
+  float spec = a * a / (PI * denom * denom) * 0.25 / max(dot(n, -rd), 0.08);
+  vec3 body = mix(vec3(0.016, 0.046, 0.05), vec3(0.006, 0.02, 0.04), smoothstep(30.0, 900.0, p.x - 330.0));
+  // Pruhy od větru rozbíjejí pravidelnost hladiny.
+  float gust = 0.8 + 0.4 * vnoise(p.xz * vec2(0.0035, 0.011));
+  return body * gust * (sunLight * 0.4 + vec3(0.3, 0.42, 0.6))
+    + skyReflection(reflected, rough * 6.0) * fresnel * gust * 0.86
+    + sunLight * min(spec * fresnel, 6.0) * shadow;
+}
+
+vec3 groundColor(vec3 rd, float t) {
+  vec3 local = rd * t;
+  vec3 p = u_camWorld + local;
+  vec3 up = normalize(vec3(p.x, p.y + RG, p.z));
+  float fp = t * u_pixelAngle / max(sqrt(abs(dot(rd, up))), 0.12);
+  float sunUp = max(dot(up, u_sun), 0.0);
+  vec3 sunLight = sunTransmittance(0.0, sunUp) * SUN_E * 0.2;
+  vec3 ambient = vec3(0.17, 0.23, 0.36);
+  float shadow = shadowPcf(local + vec3(0.0, 0.3, 0.0), 0.0004);
+
+  float coast = p.x - coastX(p.z);
+  float sea = saturate(coast / max(fp, 1.0) + 0.5);
+  vec3 color = vec3(0.0);
+  if (sea < 1.0) {
+    float water;
+    vec3 albedo = landAlbedo(p.xz, fp, water);
+    float beach = smoothstep(-75.0, -25.0, coast);
+    albedo = mix(albedo, vec3(0.42, 0.34, 0.22) * (0.85 + 0.3 * fbm(p.xz * 0.05, 3, fp * 0.05)), beach);
+    albedo = mix(albedo, albedo * 0.5, smoothstep(-12.0, -3.0, coast));
+    water *= 1.0 - beach;
+
+    // Zpevněné plochy areálu s dilatačními spárami a ožehem kolem stolu.
+    float apron = max(max(rect(p.xz, vec2(-235.0, -98.0), vec2(62.0, 88.0), fp), rect(p.xz, vec2(-3150.0, 260.0), vec2(-2650.0, 830.0), fp)),
+                      band(length(p.xz) - 0.0, 72.0, fp));
+    vec3 concrete = vec3(0.27, 0.255, 0.23) * (0.8 + 0.4 * fbm(p.xz * 0.06, 4, fp * 0.06));
+    vec2 slab = abs(fract(p.xz / 9.0) - 0.5) * 9.0;
+    concrete *= 1.0 - 0.28 * band(4.5 - max(slab.x, slab.y), 0.09, fp);
+    concrete *= 1.0 - u_scorch * 0.6 * exp(-dot(p.xz, p.xz) / 2400.0) * (0.55 + 0.9 * fbm(p.xz * 0.09, 4, fp * 0.09));
+    albedo = mix(albedo, concrete, apron);
+    water *= 1.0 - apron;
+
+    float roadDist = p.z - roadZ(p.x);
+    float road = band(roadDist, 5.5, fp) * step(p.x, 120.0) * step(-30000.0, p.x);
+    float shoulder = band(roadDist, 11.0, fp) * step(p.x, 120.0) * step(-30000.0, p.x);
+    float access = rect(p.xz, vec2(-62.0, 80.0), vec2(-50.0, roadZ(-56.0)), fp);
+    albedo = mix(albedo, vec3(0.33, 0.27, 0.18), shoulder * (1.0 - road));
+    albedo = mix(albedo, vec3(0.055, 0.055, 0.058), max(road, access));
+    albedo = mix(albedo, vec3(0.6, 0.5, 0.15), band(roadDist, 0.18, fp) * road * step(0.45, fract(p.x / 9.0)));
+
+    float wet = u_wet * exp(-dot(p.xz, p.xz) / 3200.0);
+    albedo *= 1.0 - 0.45 * wet;
+    vec3 land = albedo * (sunLight * sunUp * shadow / PI + ambient);
+    land += skyReflection(reflect(rd, up), 2.0) * wet * 0.25;
+    if (water > 0.001) land = mix(land, waterColor(rd, p, up, fp, sunLight, shadow), water);
+    color = land;
+  }
+  if (sea > 0.0) {
+    vec3 ocean = waterColor(rd, p, up, fp, sunLight, shadow);
+    // Pěna příboje.
+    float surf = (1.0 - smoothstep(0.0, 60.0, coast)) * smoothstep(0.55, 0.8, fbm(p.xz * vec2(0.3, 0.08) + vec2(u_time * 0.7, 0.0), 4, fp * 0.3));
+    surf += 0.6 * band(coast - 34.0 - 8.0 * sin(p.z * 0.05 + u_time), 2.5, fp) * vnoise(p.xz * 0.2);
+    ocean = mix(ocean, vec3(0.55) * (sunLight * sunUp / PI + ambient) * 1.6, saturate(surf));
+    color = mix(color, ocean, sea);
+  }
+
+  // Záře motorů dopadající na zem.
+  vec3 toLight = u_lightPos - local;
+  float d2 = dot(toLight, toLight);
+  color += vec3(0.2) * u_lightColor / (1.0 + d2 / 900.0) * saturate(dot(up, normalize(toLight)) + 0.2);
+  return color;
+}
+
+float cumulus(vec2 p, float fp) {
+  float base = fbm(p * 0.0005, 6, fp * 0.0005);
+  float big = vnoise(p * 0.000034 + 4.0);
+  // Z velké výšky mají okraje mraků měkčí přechod.
+  float soft_ = smoothstep(150.0, 900.0, fp) * 0.06;
+  float cover = smoothstep(0.55 - soft_, 0.74 + soft_, base + (big - 0.5) * 0.36 + (vnoise(p * 0.00013) - 0.5) * 0.14);
+  cover = mix(cover, 0.2 * smoothstep(0.3, 0.7, big), saturate(fp * 0.0005 - 0.3));
+  // Synoptické útvary o velikosti desítek kilometrů.
+  float weather = fbm(p * 0.000016 + vec2(1.7, 8.3), 5, fp * 0.000016);
+  float far_ = smoothstep(6000.0, 40000.0, length(p));
+  cover *= mix(1.0, 2.3 * smoothstep(0.42, 0.64, weather), far_);
+  cover = max(cover, 0.75 * smoothstep(0.58, 0.74, weather) * far_ * (0.5 + base));
+  cover = saturate(cover);
+  return cover * mix(0.12, 1.0, smoothstep(3000.0, 16000.0, length(p)));
+}
+
+// Překryje barvu vrstvou mraků, pokud paprsek vrstvu protne před překážkou.
+vec3 applyClouds(vec3 color, vec3 rd, float limit) {
+  float mu = dot(u_camUp, rd);
+  float layers[2] = float[2](1700.0, 9500.0);
+  int first = u_camAlt > 5600.0 ? 0 : 1;
+  for (int k = 0; k < 2; k++) {
+    int layer = k == 0 ? first : 1 - first;
+    float h = layers[layer];
+    float t = shellHit(h, mu);
+    if (t <= 0.0 || t > limit) continue;
+    vec3 p = u_camWorld + rd * t;
+    float fp = t * u_pixelAngle / max(abs(mu), 0.06);
+    vec2 drift = vec2(u_time * 3.0, u_time);
+    float alpha;
+    float shade = 1.0;
+    if (layer == 0) {
+      alpha = cumulus(p.xz + drift, fp) * 0.93;
+      if (alpha < 0.004) continue;
+      shade = 1.0 - 0.6 * cumulus(p.xz + drift + u_sun.xz * 420.0, fp);
+    } else {
+      vec2 q = p.xz * vec2(0.00006, 0.00024) + vec2(p.z * 0.00002, 0.0);
+      float n = fbm(q + 8.0, 6, fp * 0.00024);
+      alpha = smoothstep(0.52, 0.84, n) * 0.3 * smoothstep(2500.0, 30000.0, length(p.xz)) * mix(1.0, 0.35, smoothstep(15000.0, 60000.0, u_camAlt));
+      if (alpha < 0.004) continue;
+    }
+    float cosSun = dot(rd, u_sun);
+    vec3 sunT = sunTransmittance(h, dot(u_camUp, u_sun));
+    vec3 cloud = sunT * SUN_E * (0.045 * shade + 0.05 * pow(saturate(cosSun), 6.0) * (1.0 - alpha * 0.6)) + vec3(0.16, 0.22, 0.34);
+    vec3 trans;
+    vec3 haze = scatter(rd, t, 6, trans);
+    cloud = cloud * trans + haze;
+    color = mix(color, cloud, alpha);
+  }
+  return color;
+}
+
+void main() {
+  vec2 ndc = v_uv * 2.0 - 1.0;
+  vec3 rd = normalize(u_camF + u_camR * ndc.x * u_tan.x + u_camU * ndc.y * u_tan.y);
+  vec4 geo = texture(u_color, v_uv);
+  float depth = texture(u_depth, v_uv).r;
+  // Na hraně objektu může hloubka patřit pozadí, vezme se tedy nejbližší soused.
+  if (geo.a > 0.001 && depth > 0.99999) {
+    vec2 px = 1.0 / vec2(textureSize(u_depth, 0));
+    depth = min(min(texture(u_depth, v_uv + vec2(px.x, 0.0)).r, texture(u_depth, v_uv - vec2(px.x, 0.0)).r),
+                min(texture(u_depth, v_uv + vec2(0.0, px.y)).r, texture(u_depth, v_uv - vec2(0.0, px.y)).r));
+  }
+  float geoDist = (exp2(depth * log2(u_logFar + 1.0)) - 1.0) / dot(rd, u_camF);
+
+  float mu = dot(u_camUp, rd);
+  float tGround = mu < 0.0 ? shellHit(0.0, mu) : -1.0;
+
+  vec3 background = vec3(0.0);
+  float bgDist = tGround > 0.0 ? tGround : 3.0e7;
+  // Geometrie tenčí než pixel nemá hloubku; bez náhrady by ji přezářil opar z celé oblohy.
+  if (depth > 0.99999) geoDist = min(bgDist, 1200.0);
+  if (geo.a < 0.999) {
+    if (tGround > 0.0) {
+      background = groundColor(rd, tGround);
+      vec3 trans;
+      vec3 light = scatter(rd, tGround, 10, trans);
+      background = background * trans + light;
+    } else {
+      vec3 trans;
+      background = scatter(rd, 1e9, 20, trans);
+      float cosSun = dot(rd, u_sun);
+      background += trans * sunTransmittance(u_camAlt, dot(u_camUp, u_sun)) * 420.0 * smoothstep(0.999983, 0.999991, cosSun);
+    }
+    background = applyClouds(background, rd, bgDist);
+  }
+
+  vec3 color = background;
+  float dist = bgDist;
+  if (geo.a > 0.001) {
+    vec3 surface = geo.rgb / geo.a;
+    vec3 trans;
+    vec3 light = scatter(rd, geoDist, 6, trans);
+    surface = applyClouds(surface * trans + light, rd, geoDist);
+    color = mix(background, surface, geo.a);
+    if (geo.a > 0.4) dist = geoDist;
+  }
+  o_color = vec4(color, 1.0);
+  o_dist = vec4(dist, 0.0, 0.0, 1.0);
+}`;
+
+  const MESH_VS = HEADER + `
+layout(location = 0) in vec3 a_position;
+layout(location = 1) in vec3 a_normal;
+layout(location = 2) in float a_material;
+layout(location = 3) in vec2 a_uv;
+uniform mat4 u_model, u_viewProj;
+out vec3 v_world, v_normal, v_local;
+out vec2 v_uv;
+flat out int v_material;
+out float v_w;
+void main() {
+  vec4 world = u_model * vec4(a_position, 1.0);
+  v_world = world.xyz;
+  v_normal = mat3(u_model) * a_normal;
+  v_local = a_position;
+  v_uv = a_uv;
+  v_material = int(a_material + 0.5);
+  gl_Position = u_viewProj * world;
+  v_w = gl_Position.w;
+}`;
+
+  const SHADOW_FS = HEADER + `void main() {}`;
+
+  // Materiály a osvětlení sestavy, věže a areálu.
+  const MESH_FS = HEADER + NOISE + SHADOW + `
+in vec3 v_world, v_normal, v_local;
+in vec2 v_uv;
+flat in int v_material;
+in float v_w;
+out vec4 o_color;
+uniform sampler2D u_env;
+uniform vec3 u_sun, u_sunColor;
+uniform vec3 u_glow;
+uniform float u_frost, u_soot, u_heat, u_time, u_logFar;
+uniform vec4 u_frostBands;
+uniform vec3 u_lightPos, u_lightColor;
+
+// Vzdálenost od hrany šestiúhelníkové buňky a její identifikátor.
+vec3 hexCell(vec2 p) {
+  vec2 r = vec2(1.0, 1.732);
+  vec2 a = mod(p, r) - r * 0.5;
+  vec2 b = mod(p - r * 0.5, r) - r * 0.5;
+  vec2 g = dot(a, a) < dot(b, b) ? a : b;
+  float edge = 0.5 - max(abs(g.x), dot(abs(g), vec2(0.5, 0.866)));
+  return vec3(edge, p - g);
+}
+
+void main() {
+  vec3 N = normalize(v_normal);
+  vec3 V = normalize(-v_world);
+  bool inside = dot(N, V) < 0.0;
+  if (inside) N = -N;
+  float h = v_uv.x, s = v_uv.y;
+  float fw = max(fwidth(h), 1e-4);
+  vec3 albedo = vec3(0.3);
+  vec3 emissive = vec3(0.0);
+  float metal = 0.0, rough = 0.6, occlusion = 1.0;
+  int m = v_material;
+
+  if (m == 0) {
+    // Nerez: prstence po 1,83 m se sváry a lehce zvlněný plech.
+    metal = 1.0;
+    float ring = floor(h / 1.83);
+    float seamDist = abs(fract(h / 1.83 + 0.5) - 0.5) * 1.83;
+    float seam = (1.0 - smoothstep(0.02, 0.06 + fw, seamDist)) * saturate(0.16 / fw);
+    albedo = vec3(0.57, 0.555, 0.53) * (0.9 + 0.17 * hash12(vec2(ring, floor(s / 9.4))));
+    albedo *= 1.0 - 0.34 * seam;
+    rough = 0.22 + 0.2 * vnoise(vec2(s * 0.35, h * 0.14));
+    float keep = saturate(0.5 / fw);
+    vec3 wobble = vec3(vnoise(vec2(s * 0.7, h * 1.3)), vnoise(vec2(s * 0.8 + 9.0, h * 1.1)), vnoise(vec2(s * 0.6 + 4.0, h * 1.2))) - 0.5;
+    N = normalize(N + wobble * 0.075 * keep);
+    // Námraza na nádržích s kryogenním palivem.
+    float band = max(smoothstep(u_frostBands.x, u_frostBands.x + 0.6, h) * (1.0 - smoothstep(u_frostBands.y - 0.6, u_frostBands.y, h)),
+                     smoothstep(u_frostBands.z, u_frostBands.z + 0.6, h) * (1.0 - smoothstep(u_frostBands.w - 0.6, u_frostBands.w, h)));
+    float frost = 0.0;
+    if (u_frost * band > 0.0) {
+      frost = u_frost * band * (0.5 + 0.38 * smoothstep(0.32, 0.68, fbm(vec2(s * 1.1, h * 0.11), 4, fw * 0.11)) - 0.12 * vnoise(vec2(s * 3.1, h * 0.05)));
+    }
+    albedo = mix(albedo, vec3(0.72, 0.75, 0.78), frost);
+    metal *= 1.0 - frost;
+    rough = mix(rough, 0.85, frost);
+    // Saze a žíháním zabarvený plech po návratu.
+    float soot = u_soot * saturate((1.0 - smoothstep(4.0, 44.0, h)) * 0.8 + 0.75 * smoothstep(0.5, 0.85, vnoise(vec2(s * 1.6, h * 0.06))));
+    albedo = mix(albedo, albedo * vec3(0.27, 0.22, 0.2), soot);
+    rough += soot * 0.22;
+    emissive += vec3(1.0, 0.25, 0.05) * u_heat * pow(1.0 - smoothstep(0.0, 9.0, h), 2.0) * 0.5;
+  } else if (m == 1) {
+    // Šestiúhelníkové dlaždice tepelného štítu.
+    vec3 cell = hexCell(vec2(s, h) / 0.42);
+    float keep = saturate(0.14 / fw);
+    float id = hash12(floor(cell.yz * 3.0));
+    albedo = vec3(0.016, 0.016, 0.018) * (1.0 + (id - 0.5) * 0.9 * keep);
+    albedo += vec3(0.02) * (1.0 - smoothstep(0.02, 0.09, cell.x)) * keep;
+    albedo = mix(albedo, vec3(0.09, 0.085, 0.08), step(0.992, id) * keep);
+    rough = 0.42 + 0.2 * id;
+  } else if (m == 2) {
+    albedo = vec3(0.085, 0.082, 0.078) * (0.8 + 0.45 * vnoise(vec2(s * 0.9, h * 0.6)));
+    metal = 0.75;
+    rough = 0.45;
+    emissive += vec3(1.0, 0.3, 0.06) * u_heat * (1.0 - smoothstep(0.0, 3.0, h)) * 1.4;
+  } else if ((m >= 3 && m <= 5) || m == 13) {
+    albedo = vec3(0.14, 0.115, 0.1);
+    metal = 0.85;
+    rough = 0.33;
+    float glow = m == 4 ? u_glow.y : m == 5 ? u_glow.z : u_glow.x;
+    // Vnitřek hořící trysky září, vnější stěna je jen rozžhavená.
+    float depthFactor = smoothstep(-2.0, 0.3, v_local.y);
+    emissive = inside
+      ? mix(vec3(1.0, 0.45, 0.22), vec3(1.0, 0.85, 0.9), depthFactor) * glow * (5.0 + 16.0 * depthFactor)
+      : vec3(1.0, 0.28, 0.08) * glow * 0.45 * (1.0 - depthFactor);
+    if (inside) occlusion = 0.25;
+  } else if (m == 6) {
+    albedo = vec3(0.68, 0.69, 0.68) * (0.85 + 0.2 * fbm(vec2(s * 0.2, h * 0.08), 3, fw * 0.2));
+    rough = 0.42;
+  } else if (m == 7) {
+    float rust = smoothstep(0.55, 0.8, vnoise(vec2((v_local.x + v_local.z) * 0.7, v_local.y * 0.25)));
+    albedo = mix(vec3(0.12, 0.122, 0.128), vec3(0.14, 0.085, 0.05), rust * 0.6);
+    metal = 0.35;
+    rough = 0.55;
+  } else if (m == 8) {
+    albedo = vec3(0.3, 0.28, 0.255) * (0.75 + 0.5 * vnoise(vec2(s * 0.5, h * 0.5)));
+    rough = 0.9;
+  } else if (m == 9) {
+    albedo = vec3(0.013);
+    rough = 0.72;
+  } else if (m == 10) {
+    albedo = vec3(0.12, 0.01, 0.01);
+    emissive = vec3(7.0, 0.35, 0.2) * step(0.55, fract(u_time * 0.75));
+  } else if (m == 11) {
+    albedo = vec3(0.052, 0.07, 0.026) * (0.6 + 0.9 * vnoise(v_local.xz * 0.9));
+    rough = 1.0;
+    occlusion = 0.55 + 0.45 * saturate(v_local.y / 1.2);
+  } else if (m == 12) {
+    float window = step(0.62, fract(v_local.y / 7.0)) * step(0.25, fract((v_local.x + v_local.z) / 5.0));
+    albedo = mix(vec3(0.2, 0.22, 0.25), vec3(0.04, 0.055, 0.07), window);
+    rough = mix(0.6, 0.15, window);
+  } else if (m == 14) {
+    albedo = vec3(0.07, 0.1, 0.2);
+    rough = 0.3;
+  }
+
+  vec3 L = u_sun;
+  float ndl = max(dot(N, L), 0.0);
+  float ndv = max(dot(N, V), 0.001);
+  vec3 H = normalize(L + V);
+  float a = rough * rough;
+  float ndh = max(dot(N, H), 0.0);
+  float denom = ndh * ndh * (a * a - 1.0) + 1.0;
+  float D = a * a / (PI * denom * denom);
+  float k = a * 0.5;
+  float G = 1.0 / ((ndl * (1.0 - k) + k) * (ndv * (1.0 - k) + k) * 4.0);
+  vec3 F0 = mix(vec3(0.04), albedo, metal);
+  vec3 F = F0 + (1.0 - F0) * pow(1.0 - max(dot(H, V), 0.0), 5.0);
+  float shadow = shadowPcf(v_world + N * 0.22, 0.0002);
+  vec3 color = (albedo * (1.0 - metal) / PI + min(vec3(D * G) * F, vec3(8.0))) * u_sunColor * ndl * shadow;
+
+  vec3 R = reflect(-V, N);
+  vec3 Fr = F0 + (max(vec3(1.0 - rough), F0) - F0) * pow(1.0 - ndv, 5.0);
+  color += textureLod(u_env, equirect(R), rough * 7.0).rgb * Fr * occlusion;
+  color += textureLod(u_env, equirect(N), 5.0).rgb * albedo * (1.0 - metal) * occlusion * 1.15;
+
+  vec3 toLight = u_lightPos - v_world;
+  float d2 = dot(toLight, toLight);
+  float facing = saturate(dot(N, toLight * inversesqrt(d2 + 1e-4)) * 0.75 + 0.25);
+  color += (albedo * (1.0 - metal) * 0.45 + F0 * metal * 0.3) * u_lightColor / (1.0 + d2 / 800.0) * facing;
+
+  o_color = vec4(color + emissive, 1.0);
+  gl_FragDepth = log2(max(1e-6, 1.0 + v_w)) / log2(u_logFar + 1.0);
+}`;
+
+  // Krátké plameny jednotlivých trysek (čistě aditivní).
+  const JET_FS = HEADER + NOISE + `
+in vec3 v_world, v_normal, v_local;
+out vec4 o_color;
+uniform sampler2D u_dist;
+uniform vec2 u_resolution;
+uniform float u_power, u_time, u_vac;
+void main() {
+  if (length(v_world) > texture(u_dist, gl_FragCoord.xy / u_resolution).r + 0.5) discard;
+  float along = saturate(-v_local.y);
+  float facing = abs(dot(normalize(v_normal), normalize(-v_world)));
+  float flicker = 0.85 + 0.3 * vnoise(vec2(along * 9.0 - u_time * 31.0, gl_FragCoord.x * 0.07));
+  vec3 color = mix(vec3(0.85, 0.72, 1.0), vec3(1.0, 0.46, 0.16), smoothstep(0.05, 0.55, along));
+  color = mix(color, vec3(0.45, 0.55, 1.0), u_vac * 0.75);
+  float intensity = pow(1.0 - along, 1.5) * facing * facing * flicker * u_power;
+  o_color = vec4(color * intensity, 0.0);
+}`;
+
+  // Objemová vlečka: paprsek prochází válcem kolem osy výtoku (vrcholy zpracuje MESH_VS).
+  const PLUME_FS = HEADER + NOISE + `
+in vec3 v_world;
+out vec4 o_color;
+uniform sampler2D u_dist;
+uniform vec2 u_resolution;
+uniform vec3 u_origin, u_axis;
+uniform float u_length, u_radius, u_spread, u_power, u_vac, u_time, u_bound;
+void main() {
+  vec3 rd = normalize(v_world);
+  float scene = texture(u_dist, gl_FragCoord.xy / u_resolution).r;
+  vec3 oc = -u_origin;
+  float ad = dot(rd, u_axis), ac = dot(oc, u_axis);
+  vec3 dp = rd - u_axis * ad, op = oc - u_axis * ac;
+  float A = dot(dp, dp), B = dot(op, dp), C = dot(op, op) - u_bound * u_bound;
+  float t0 = 0.0, t1 = 1e9;
+  if (A > 1e-7) {
+    float d = B * B - A * C;
+    if (d < 0.0) discard;
+    d = sqrt(d);
+    t0 = (-B - d) / A;
+    t1 = (-B + d) / A;
+  } else if (C > 0.0) discard;
+  if (abs(ad) > 1e-6) {
+    float ta = -ac / ad, tb = (u_length - ac) / ad;
+    t0 = max(t0, min(ta, tb));
+    t1 = min(t1, max(ta, tb));
+  }
+  t0 = max(t0, 0.0);
+  t1 = min(t1, scene);
+  if (t1 <= t0) discard;
+
+  const int STEPS = 48;
+  float ds = (t1 - t0) / float(STEPS);
+  float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + u_time * 7.0);
+  vec3 light = vec3(0.0);
+  float trans = 1.0;
+  for (int i = 0; i < STEPS; i++) {
+    vec3 p = rd * (t0 + (float(i) + jitter) * ds) - u_origin;
+    float s = dot(p, u_axis);
+    if (s < 0.0 || s > u_length) continue;
+    vec3 radial = p - u_axis * s;
+    float q = s / u_length;
+    float width = u_radius + u_spread * s + u_vac * 34.0 * (1.0 - exp(-s / 45.0));
+    float r = length(radial) / width;
+    if (r > 1.9) continue;
+    // Turbulence unášená proudem.
+    float along = s * 0.11 / (1.0 + s * 0.006) - u_time * 17.0;
+    float turb = vnoise3(radial * (2.1 / width) + u_axis * along) + 0.55 * vnoise3(radial * (5.5 / width) + u_axis * along * 2.4);
+    float edge = max(0.0, r * (1.0 + (turb - 0.78) * mix(1.15, 0.45, u_vac)));
+    float shape = exp(-edge * edge * edge * edge * mix(1.7, 1.1, u_vac)) * mix(1.0, exp(-edge * edge * 2.0), u_vac);
+    float axial = smoothstep(0.0, 2.5, s) * (1.0 - smoothstep(0.4, 1.0, q + (turb - 0.78) * 0.25));
+    float density = shape * axial * pow(u_radius / width, 1.05);
+    if (density < 0.0005) continue;
+    vec3 sea = mix(vec3(1.0, 0.62, 0.3), vec3(1.0, 0.27, 0.03), smoothstep(0.02, 0.22, q));
+    sea = mix(sea, vec3(0.8, 0.42, 0.26), smoothstep(0.3, 0.8, q));
+    sea = mix(sea, vec3(0.62, 0.5, 1.0), 0.65 * exp(-s / 9.0));
+    vec3 vacuum = mix(vec3(0.8, 0.76, 1.0), vec3(0.3, 0.42, 0.85), smoothstep(0.0, 0.55, q));
+    vec3 color = mix(sea, vacuum, u_vac);
+    float emit = density * (1.7 + 9.0 * exp(-s / (17.0 + u_length * 0.035))) * u_power;
+    // Rázové diamanty v jádru u hladiny moře.
+    emit *= 1.0 + 1.8 * (1.0 - u_vac) * pow(max(0.0, cos(s * 0.82 - 0.6)), 10.0) * exp(-s / 24.0) * exp(-r * r * 7.0);
+    emit *= mix(1.0, 0.55, u_vac);
+    light += trans * color * emit * ds * mix(0.14, 0.12, u_vac);
+    trans *= exp(-density * ds * 0.42 * (1.0 - u_vac) * (1.0 - 0.85 * smoothstep(0.08, 0.5, q)));
+  }
+  o_color = vec4(light, (1.0 - trans) * 0.95);
+}`;
+
+  // Kouř, pára, prach, úlomky a ptáci jako osvětlené billboardy.
+  const PARTICLE_VS = HEADER + `
+layout(location = 0) in vec3 a_center;
+layout(location = 1) in vec4 a_shape;   // velikost, natočení, krytí, záře motorů
+layout(location = 2) in vec4 a_color;   // barva, typ (0 kouř, 1 svítící, 2 pevný)
+uniform mat4 u_viewProj;
+uniform vec3 u_right, u_up;
+uniform float u_camAlt;
+uniform sampler2D u_env;
+out vec2 v_corner, v_uv;
+out vec3 v_world, v_fog, v_ambient;
+out float v_fogAmount;
+flat out vec4 v_shape, v_color;
+void main() {
+  vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1)) * 2.0 - 1.0;
+  float c = cos(a_shape.y), s = sin(a_shape.y);
+  v_corner = corner;
+  v_uv = mat2(c, s, -s, c) * corner * 0.5 + 0.5;
+  vec3 world = a_center + (u_right * corner.x + u_up * corner.y) * a_shape.x * 0.5;
+  v_world = world;
+  v_shape = a_shape;
+  v_color = a_color;
+  // Zjednodušená vzdušná perspektiva a okolní světlo z mapy okolí.
+  vec3 dir = normalize(a_center);
+  v_fog = textureLod(u_env, equirect(vec3(dir.x, max(dir.y, 0.015), dir.z)), 2.0).rgb;
+  v_fogAmount = 1.0 - exp(-length(a_center) * 2.4e-5 * exp(-u_camAlt / 7000.0));
+  v_ambient = textureLod(u_env, equirect(vec3(0.0, 1.0, 0.0)), 5.0).rgb;
+  gl_Position = u_viewProj * vec4(world, 1.0);
+}`;
+
+  const PARTICLE_FS = HEADER + `
+in vec2 v_corner, v_uv;
+in vec3 v_world, v_fog, v_ambient;
+in float v_fogAmount;
+flat in vec4 v_shape, v_color;
+out vec4 o_color;
+uniform sampler2D u_puff, u_dist;
+uniform vec2 u_resolution;
+uniform vec3 u_right, u_up, u_forward, u_sun, u_sunColor, u_glowColor;
+void main() {
+  float r2 = dot(v_corner, v_corner);
+  if (r2 > 1.0) discard;
+  float kind = v_color.a;
+  vec4 tex = texture(u_puff, v_uv);
+  float dist = length(v_world);
+  float scene = texture(u_dist, gl_FragCoord.xy / u_resolution).r;
+  float alpha = v_shape.z;
+  if (kind > 2.5) alpha *= 1.0 - smoothstep(0.08, 0.2, abs(v_corner.y - abs(v_corner.x) * (v_shape.w - 0.35) * 0.9));
+  else if (kind > 1.5) alpha *= 1.0 - smoothstep(0.35, 1.0, r2);
+  else alpha *= tex.r * (1.0 - smoothstep(0.7, 1.0, r2));
+  // Měkký průnik s terénem a konstrukcí, mizení těsně před objektivem.
+  float soft = max(v_shape.x * 0.3, 0.3);
+  float near = kind > 1.5 ? 0.0 : v_shape.x;
+  alpha *= clamp((scene - dist) / soft + 0.45, 0.0, 1.0) * smoothstep(2.0 + near * 0.3, 5.0 + near * 1.5, dist);
+  if (alpha < 0.002) discard;
+  vec3 color;
+  if (kind > 2.5 || (kind > 0.5 && kind < 1.5)) {
+    color = v_color.rgb;
+  } else {
+    vec3 n = normalize(u_right * (v_corner.x + (tex.g - 0.5) * 1.6) + u_up * (v_corner.y + (tex.b - 0.5) * 1.6) - u_forward * sqrt(1.0 - r2 * 0.85));
+    float lit = dot(n, u_sun) * 0.5 + 0.5;
+    float forward = pow(clamp(dot(normalize(v_world), u_sun), 0.0, 1.0), 5.0);
+    color = v_color.rgb * (u_sunColor * (0.015 + 0.21 * lit * lit + 0.1 * forward) + v_ambient * 0.62) * (0.82 + 0.3 * tex.r);
+    color += u_glowColor * v_shape.w * (0.6 + tex.r);
+  }
+  color = mix(color, v_fog, v_fogAmount);
+  o_color = vec4(color * alpha, alpha);
+}`;
+
+  // Sloučení scény s vrstvou efektů.
+  const MERGE_FS = HEADER + `
+in vec2 v_uv;
+out vec4 o_color;
+uniform sampler2D u_scene, u_effects;
+void main() {
+  vec4 e = texture(u_effects, v_uv);
+  o_color = vec4(texture(u_scene, v_uv).rgb * (1.0 - clamp(e.a, 0.0, 1.0)) + e.rgb, 1.0);
+}`;
+
+  const DOWNSAMPLE_FS = HEADER + `
+in vec2 v_uv;
+out vec4 o_color;
+uniform sampler2D u_source;
+uniform float u_first;
+vec3 tap(vec2 offset) {
+  vec3 c = texture(u_source, v_uv + offset).rgb;
+  // V první úrovni se tlumí jednotlivé přezářené pixely, aby obraz neblikal.
+  return u_first > 0.5 ? c / (1.0 + max(c.r, max(c.g, c.b)) * 0.04) : c;
+}
+void main() {
+  vec2 t = 1.0 / vec2(textureSize(u_source, 0));
+  o_color = vec4(0.25 * (tap(vec2(-t.x, -t.y)) + tap(vec2(t.x, -t.y)) + tap(vec2(-t.x, t.y)) + tap(vec2(t.x, t.y))), 1.0);
+}`;
+
+  const UPSAMPLE_FS = HEADER + `
+in vec2 v_uv;
+out vec4 o_color;
+uniform sampler2D u_source;
+void main() {
+  vec2 t = 1.0 / vec2(textureSize(u_source, 0));
+  vec3 sum = texture(u_source, v_uv).rgb * 4.0;
+  sum += (texture(u_source, v_uv + vec2(t.x, 0.0)).rgb + texture(u_source, v_uv - vec2(t.x, 0.0)).rgb
+        + texture(u_source, v_uv + vec2(0.0, t.y)).rgb + texture(u_source, v_uv - vec2(0.0, t.y)).rgb) * 2.0;
+  sum += texture(u_source, v_uv + t).rgb + texture(u_source, v_uv - t).rgb
+       + texture(u_source, v_uv + vec2(t.x, -t.y)).rgb + texture(u_source, v_uv + vec2(-t.x, t.y)).rgb;
+  o_color = vec4(sum / 16.0, 1.0);
+}`;
+
+  // Obrazová cesta kamery: chvění vzduchu, záře, vady objektivu, expozice a zrno.
+  const FINAL_FS = HEADER + NOISE + `
+in vec2 v_uv;
+out vec4 o_color;
+uniform sampler2D u_scene, u_bloom;
+uniform vec2 u_resolution, u_hazeCenter;
+uniform float u_haze, u_hazeRadius, u_turbulence, u_time, u_exposure, u_glitch, u_fisheye;
+vec3 aces(vec3 x) {
+  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+}
+void main() {
+  float aspect = u_resolution.x / u_resolution.y;
+  vec2 centered = v_uv - 0.5;
+  // Palubní kamery mají širokoúhlé soudkovité zkreslení.
+  float r2 = dot(centered * vec2(aspect, 1.0), centered * vec2(aspect, 1.0));
+  float corner = 0.25 * (aspect * aspect + 1.0);
+  vec2 uv = 0.5 + centered * (1.0 + u_fisheye * (r2 - corner));
+  vec2 d = (uv - u_hazeCenter) * vec2(aspect, 1.0);
+  float amount = u_haze * exp(-dot(d, d) / max(u_hazeRadius * u_hazeRadius, 1e-4)) + u_turbulence;
+  if (amount > 0.0) {
+    vec2 wave = uv * vec2(aspect, 1.0) * 70.0 + vec2(0.0, -u_time * 11.0);
+    uv += amount * (vec2(vnoise(wave), vnoise(wave + 7.3)) - 0.5);
+  }
+  if (u_glitch > 0.0) {
+    float row = floor(uv.y * 28.0);
+    float shift = hash12(vec2(row, floor(u_time * 18.0)));
+    uv.x += u_glitch * (shift - 0.5) * 0.12 * step(0.6, shift);
+  }
+  vec2 ca = centered * (0.0012 + u_fisheye * 0.008);
+  vec3 color = vec3(texture(u_scene, uv + ca).r, texture(u_scene, uv).g, texture(u_scene, uv - ca).b);
+  // Záře je součet šesti úrovní, proto se dělí jejich počtem.
+  vec3 halo = texture(u_bloom, uv).rgb / 6.0;
+  color = mix(color, halo, 0.06) + halo * 0.03;
+  color = aces(color * u_exposure);
+  color = pow(color, vec3(1.0 / 2.2));
+  float luma = dot(color, vec3(0.299, 0.587, 0.114));
+  color = mix(vec3(luma), color, 1.13);
+  color *= 1.0 - 0.2 * pow(r2 / corner, 1.7);
+  color += (hash12(gl_FragCoord.xy + fract(u_time * 13.0) * 431.0) - 0.5) * (0.022 + u_glitch * 0.12);
+  o_color = vec4(color, 1.0);
+}`;
+
+  return {
+    AIR, SHADOW_SIZE,
+    FULLSCREEN_VS, LUT_FS, ENV_FS, COMPOSITE_FS, MESH_VS, MESH_FS, SHADOW_FS, JET_FS, PLUME_FS,
+    PARTICLE_VS, PARTICLE_FS, MERGE_FS, DOWNSAMPLE_FS, UPSAMPLE_FS, FINAL_FS
+  };
+})();
+
+// ===========================================================================
+// WebGL2 renderer: stíny → mapa okolí → geometrie (MSAA, HDR) → obloha a terén
+// → efekty v polovičním rozlišení → záře → obrazová cesta kamery.
+// ===========================================================================
+// Vzdálená ořezová rovina; stejná hodnota určuje logaritmickou hloubku.
+const FAR_PLANE = 3.0e6;
+
+class Renderer {
+  // canvas: cílové plátno přes celé okno.
+  constructor(canvas) {
+    const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
+    if (!gl || !gl.getExtension('EXT_color_buffer_float')) {
+      throw new Error('Prohlížeč nepodporuje WebGL 2 s HDR vykreslováním.');
+    }
+    this.canvas = canvas;
+    this.gl = gl;
+    this.shadowSize = Shaders.SHADOW_SIZE;
+    this.envPosition = '';
+    this.samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES));
+    this.targets = null;
+    this.compilePrograms();
+    this.createStaticTargets();
+    this.createParticleBuffers(MAX_PARTICLES);
+    this.emptyVao = gl.createVertexArray();
+    this.puffTexture = this.createPuffTexture(256);
+    this.meshes = {};
+    for (const name of ['booster', 'hotStageRing', 'ship', 'tower', 'carriage', 'quickDisconnectArm', 'launchMount', 'site', 'bushes', 'jet', 'cube']) {
+      this.meshes[name] = this.createMesh(Models[name]());
+    }
+    this.meshes.armLeft = this.createMesh(Models.arm(1));
+    this.meshes.armRight = this.createMesh(Models.arm(-1));
+    this.renderLut();
+  }
+
+  // Přeloží všechny dvojice shaderů do programů.
+  compilePrograms() {
+    const S = Shaders;
+    this.programs = {
+      lut: this.createProgram(S.FULLSCREEN_VS, S.LUT_FS),
+      env: this.createProgram(S.FULLSCREEN_VS, S.ENV_FS),
+      composite: this.createProgram(S.FULLSCREEN_VS, S.COMPOSITE_FS),
+      mesh: this.createProgram(S.MESH_VS, S.MESH_FS),
+      shadow: this.createProgram(S.MESH_VS, S.SHADOW_FS),
+      jet: this.createProgram(S.MESH_VS, S.JET_FS),
+      plume: this.createProgram(S.MESH_VS, S.PLUME_FS),
+      particle: this.createProgram(S.PARTICLE_VS, S.PARTICLE_FS),
+      merge: this.createProgram(S.FULLSCREEN_VS, S.MERGE_FS),
+      down: this.createProgram(S.FULLSCREEN_VS, S.DOWNSAMPLE_FS),
+      up: this.createProgram(S.FULLSCREEN_VS, S.UPSAMPLE_FS),
+      final: this.createProgram(S.FULLSCREEN_VS, S.FINAL_FS)
+    };
+  }
+
+  // Přeloží a slinkuje program; vrací i přehled jeho uniform.
+  createProgram(vertexSource, fragmentSource) {
+    const gl = this.gl;
+    const program = gl.createProgram();
+    for (const [type, source] of [[gl.VERTEX_SHADER, vertexSource], [gl.FRAGMENT_SHADER, fragmentSource]]) {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+        throw new Error(`Chyba shaderu: ${gl.getShaderInfoLog(shader)}`);
+      }
+      gl.attachShader(program, shader);
+    }
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      throw new Error(`Chyba linkování: ${gl.getProgramInfoLog(program)}`);
+    }
+    // Umístění, způsob zápisu a texturové jednotky uniform se zjistí jednou po slinkování.
+    const uniforms = [];
+    const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS);
+    let unit = 0;
+    for (let i = 0; i < count; i++) {
+      const info = gl.getActiveUniform(program, i);
+      const isSampler = info.type === gl.SAMPLER_2D || info.type === gl.SAMPLER_2D_SHADOW;
+      uniforms.push({
+        name: info.name.replace(/\[0\]$/, ''), location: gl.getUniformLocation(program, info.name), type: info.type,
+        unit: isSampler ? unit++ : -1
+      });
+    }
+    return { program, uniforms };
+  }
+
+  // Nastaví uniformy programu podle jejich typu.
+  use(shader, values) {
+    const gl = this.gl;
+    gl.useProgram(shader.program);
+    for (const uniform of shader.uniforms) {
+      const value = values[uniform.name];
+      if (value === undefined) continue;
+      if (uniform.unit >= 0) {
+        gl.activeTexture(gl.TEXTURE0 + uniform.unit);
+        gl.bindTexture(gl.TEXTURE_2D, value);
+        gl.uniform1i(uniform.location, uniform.unit);
+      } else if (uniform.type === gl.FLOAT) gl.uniform1f(uniform.location, value);
+      else if (uniform.type === gl.FLOAT_VEC2) gl.uniform2fv(uniform.location, value);
+      else if (uniform.type === gl.FLOAT_VEC3) gl.uniform3fv(uniform.location, value);
+      else if (uniform.type === gl.FLOAT_VEC4) gl.uniform4fv(uniform.location, value);
+      else if (uniform.type === gl.FLOAT_MAT4) gl.uniformMatrix4fv(uniform.location, false, value);
+    }
+  }
+
+  // Nahraje prokládaná data vrcholů (viz MeshBuilder) do VAO.
+  createMesh(data) {
+    const gl = this.gl;
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+    const stride = FLOATS_PER_VERTEX * 4;
+    [[0, 3, 0], [1, 3, 12], [2, 1, 24], [3, 2, 28]].forEach(([index, size, offset]) => {
+      gl.enableVertexAttribArray(index);
+      gl.vertexAttribPointer(index, size, gl.FLOAT, false, stride, offset);
+    });
+    gl.bindVertexArray(null);
+    return { vao, count: data.length / FLOATS_PER_VERTEX };
+  }
+
+  // Dynamický buffer instancí částic.
+  createParticleBuffers(capacity) {
+    const gl = this.gl;
+    this.particleCapacity = capacity;
+    this.particleVao = gl.createVertexArray();
+    this.particleBuffer = gl.createBuffer();
+    gl.bindVertexArray(this.particleVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.particleBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, capacity * FLOATS_PER_PARTICLE * 4, gl.DYNAMIC_DRAW);
+    // Ukazatele na data se nastavují až před kreslením podle kresleného úseku.
+    this.particleLayout = [[0, 3, 0], [1, 4, 12], [2, 4, 28]];
+    for (const [index] of this.particleLayout) {
+      gl.enableVertexAttribArray(index);
+      gl.vertexAttribDivisor(index, 1);
+    }
+    gl.bindVertexArray(null);
+  }
+
+  // Prázdná 2D textura se zadaným formátem a filtrem.
+  createTexture(width, height, internalFormat, format, type, filter, wrapS = this.gl.CLAMP_TO_EDGE) {
+    const gl = this.gl;
+    const texture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, width, height, 0, format, type, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrapS);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return texture;
+  }
+
+  // Framebuffer s libovolným počtem barevných příloh a volitelnou hloubkou.
+  createFramebuffer(colors, depth) {
+    const gl = this.gl;
+    const framebuffer = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    colors.forEach((texture, i) => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.TEXTURE_2D, texture, 0));
+    if (depth) gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, depth, 0);
+    if (colors.length > 1) gl.drawBuffers(colors.map((_, i) => gl.COLOR_ATTACHMENT0 + i));
+    return framebuffer;
+  }
+
+  // Šumová textura obláčku: R = hustota, G a B = sklon pro osvětlení.
+  createPuffTexture(size) {
+    const gl = this.gl;
+    const random = createRandom(11);
+    const grid = 64;
+    const lattice = Float32Array.from({ length: grid * grid }, random);
+    const sample = (x, y) => {
+      const xi = Math.floor(x);
+      const yi = Math.floor(y);
+      const fx = x - xi;
+      const fy = y - yi;
+      const at = (i, j) => lattice[(((j % grid) + grid) % grid) * grid + (((i % grid) + grid) % grid)];
+      const sx = fx * fx * (3 - 2 * fx);
+      const sy = fy * fy * (3 - 2 * fy);
+      return lerp(lerp(at(xi, yi), at(xi + 1, yi), sx), lerp(at(xi, yi + 1), at(xi + 1, yi + 1), sx), sy);
+    };
+    const height = new Float32Array(size * size);
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        let value = 0;
+        let amplitude = 0.5;
+        let frequency = 5 / size;
+        for (let o = 0; o < 5; o++) {
+          value += amplitude * sample(x * frequency + o * 17, y * frequency + o * 31);
+          amplitude *= 0.55;
+          frequency *= 2.1;
+        }
+        const dx = (x / size) * 2 - 1;
+        const dy = (y / size) * 2 - 1;
+        const falloff = saturate(1.12 - Math.hypot(dx, dy) - (0.62 - value) * 1.25);
+        height[y * size + x] = smoothstep(0, 0.62, falloff) * (0.55 + value * 0.6);
+      }
+    }
+    const pixels = new Uint8Array(size * size * 4);
+    const at = (x, y) => height[clamp(y, 0, size - 1) * size + clamp(x, 0, size - 1)];
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const i = (y * size + x) * 4;
+        pixels[i] = saturate(at(x, y)) * 255;
+        pixels[i + 1] = saturate(0.5 + (at(x - 4, y) - at(x + 4, y)) * 1.6) * 255;
+        pixels[i + 2] = saturate(0.5 + (at(x, y - 4) - at(x, y + 4)) * 1.6) * 255;
+        pixels[i + 3] = 255;
+      }
+    }
+    const texture = this.createTexture(size, size, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, size, size, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    return texture;
+  }
+
+  // Cíle, jejichž rozlišení nezávisí na okně.
+  createStaticTargets() {
+    const gl = this.gl;
+    const hdr = (w, h, filter, wrap) => this.createTexture(w, h, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, filter, wrap);
+    this.lutTexture = hdr(256, 64, gl.LINEAR);
+    this.lutTarget = this.createFramebuffer([this.lutTexture]);
+
+    this.envTexture = hdr(256, 128, gl.LINEAR, gl.REPEAT);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    this.envTarget = this.createFramebuffer([this.envTexture]);
+
+    this.shadowTexture = this.createTexture(this.shadowSize, this.shadowSize, gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
+    this.shadowTarget = this.createFramebuffer([], this.shadowTexture);
+  }
+
+  // Cíle závislé na velikosti okna; při změně se zahodí a vytvoří znovu.
+  resize(width, height) {
+    const gl = this.gl;
+    if (this.targets && this.targets.width === width && this.targets.height === height) return;
+    if (this.targets) this.targets.dispose.forEach(free => free());
+    this.canvas.width = width;
+    this.canvas.height = height;
+    const dispose = [];
+    const texture = (w, h, internal, format, type, filter) => {
+      const t = this.createTexture(w, h, internal, format, type, filter);
+      dispose.push(() => gl.deleteTexture(t));
+      return t;
+    };
+    const framebuffer = (colors, depth) => {
+      const f = this.createFramebuffer(colors, depth);
+      dispose.push(() => gl.deleteFramebuffer(f));
+      return f;
+    };
+    const renderbuffer = (format, attachment) => {
+      const r = gl.createRenderbuffer();
+      gl.bindRenderbuffer(gl.RENDERBUFFER, r);
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, this.samples, format, width, height);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, attachment, gl.RENDERBUFFER, r);
+      dispose.push(() => gl.deleteRenderbuffer(r));
+    };
+    const hdr = (w, h) => texture(w, h, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, gl.LINEAR);
+    const t = { width, height, dispose };
+
+    t.multisample = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, t.multisample);
+    dispose.push(() => gl.deleteFramebuffer(t.multisample));
+    renderbuffer(gl.RGBA16F, gl.COLOR_ATTACHMENT0);
+    renderbuffer(gl.DEPTH_COMPONENT24, gl.DEPTH_ATTACHMENT);
+
+    t.color = hdr(width, height);
+    t.depth = texture(width, height, gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, gl.NEAREST);
+    t.resolve = framebuffer([t.color], t.depth);
+
+    t.scene = hdr(width, height);
+    t.dist = texture(width, height, gl.R32F, gl.RED, gl.FLOAT, gl.NEAREST);
+    t.composite = framebuffer([t.scene, t.dist]);
+
+    t.effectWidth = Math.max(1, width >> 1);
+    t.effectHeight = Math.max(1, height >> 1);
+    t.effects = hdr(t.effectWidth, t.effectHeight);
+    t.effectsTarget = framebuffer([t.effects]);
+
+    t.merged = hdr(width, height);
+    t.mergedTarget = framebuffer([t.merged]);
+
+    t.bloom = [];
+    for (let i = 1; i <= 6; i++) {
+      const w = Math.max(1, width >> i);
+      const h = Math.max(1, height >> i);
+      const level = hdr(w, h);
+      t.bloom.push({ texture: level, target: framebuffer([level]), width: w, height: h });
+    }
+    this.targets = t;
+  }
+
+  // Jeden průchod přes celou plochu cíle (trojúhelník bez vertex bufferu).
+  fullscreen(target, width, height, shader, values) {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target);
+    gl.viewport(0, 0, width, height);
+    this.use(shader, values);
+    gl.bindVertexArray(this.emptyVao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  // Tabulka propustnosti atmosféry se počítá jen jednou.
+  renderLut() {
+    this.gl.disable(this.gl.BLEND);
+    this.fullscreen(this.lutTarget, 256, 64, this.programs.lut, {});
+  }
+
+  // Vykreslí celou síť aktuálním programem.
+  drawMesh(mesh) {
+    this.gl.bindVertexArray(mesh.vao);
+    this.gl.drawArrays(this.gl.TRIANGLES, 0, mesh.count);
+  }
+
+  // Matice stínové mapy: pravoúhlý pohled od Slunce na okolí bodu focus (relativně ke kameře).
+  shadowMatrix(focus, sun, half) {
+    const forward = Vec.scale(sun, -1);
+    const [right, up] = Vec.basis(forward, [0, 1, 0]);
+    const eye = Vec.mad(focus, sun, 600);
+    const view = Mat4.multiply(Mat4.view(forward, right, up), Mat4.translate(Vec.scale(eye, -1)));
+    return Mat4.multiply(Mat4.ortho(half, 1, 1300), view);
+  }
+
+  // Vykreslí jeden snímek podle popisu scény (viz Scene.build).
+  render(frame) {
+    const gl = this.gl;
+    const t = this.targets;
+    const P = this.programs;
+    const { camera, sun, time } = frame;
+    const shadowMatrix = this.shadowMatrix(frame.shadowFocus, sun, frame.shadowHalf);
+    const atmosphere = {
+      u_lut: this.lutTexture, u_sun: sun, u_camUp: camera.localUp, u_camAlt: camera.altitude,
+      u_camWorld: camera.position
+    };
+    const light = { u_lightPos: frame.light.position, u_lightColor: frame.light.color };
+
+    // 1) Stíny.
+    gl.enable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.CULL_FACE);
+    gl.depthMask(true);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowTarget);
+    gl.viewport(0, 0, this.shadowSize, this.shadowSize);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    for (const item of frame.meshes) {
+      this.use(P.shadow, { u_model: item.model, u_viewProj: shadowMatrix });
+      this.drawMesh(this.meshes[item.mesh]);
+    }
+
+    // 2) Mapa okolí závisí jen na poloze kamery, u stojící kamery se nepřepočítává.
+    gl.disable(gl.DEPTH_TEST);
+    const envPosition = camera.position.join();
+    if (envPosition !== this.envPosition) {
+      this.envPosition = envPosition;
+      this.fullscreen(this.envTarget, 256, 128, P.env, atmosphere);
+      gl.bindTexture(gl.TEXTURE_2D, this.envTexture);
+      gl.generateMipmap(gl.TEXTURE_2D);
+    }
+
+    // 3) Geometrie s vyhlazováním hran.
+    gl.enable(gl.DEPTH_TEST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, t.multisample);
+    gl.viewport(0, 0, t.width, t.height);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    const sunTint = this.sunColor(camera.altitude, sun);
+    for (const item of frame.meshes) {
+      this.use(P.mesh, {
+        u_model: item.model, u_viewProj: camera.viewProj, u_shadowMatrix: shadowMatrix, u_shadow: this.shadowTexture,
+        u_env: this.envTexture, u_sun: sun, u_sunColor: sunTint, u_time: time, u_logFar: FAR_PLANE, ...light,
+        u_glow: item.glow || [0, 0, 0], u_frost: item.frost || 0, u_soot: item.soot || 0, u_heat: item.heat || 0,
+        u_frostBands: item.frostBands || [0, 0, 0, 0]
+      });
+      this.drawMesh(this.meshes[item.mesh]);
+    }
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, t.multisample);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, t.resolve);
+    gl.blitFramebuffer(0, 0, t.width, t.height, 0, 0, t.width, t.height, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+
+    // 4) Obloha, terén a atmosféra.
+    gl.disable(gl.DEPTH_TEST);
+    this.fullscreen(t.composite, t.width, t.height, P.composite, {
+      ...atmosphere, ...light, u_color: t.color, u_depth: t.depth, u_env: this.envTexture, u_shadow: this.shadowTexture,
+      u_shadowMatrix: shadowMatrix, u_camF: camera.forward, u_camR: camera.right, u_camU: camera.up, u_tan: camera.tan,
+      u_logFar: FAR_PLANE, u_pixelAngle: (2 * camera.tan[1]) / t.height, u_time: time, u_scorch: frame.scorch,
+      u_wet: frame.wet
+    });
+
+    this.renderEffects(frame, sunTint);
+
+    // 6) Sloučení a záře.
+    gl.disable(gl.BLEND);
+    this.fullscreen(t.mergedTarget, t.width, t.height, P.merge, { u_scene: t.scene, u_effects: t.effects });
+    let source = t.merged;
+    t.bloom.forEach((level, i) => {
+      this.fullscreen(level.target, level.width, level.height, P.down, { u_source: source, u_first: i === 0 ? 1 : 0 });
+      source = level.texture;
+    });
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    for (let i = t.bloom.length - 1; i > 0; i--) {
+      const level = t.bloom[i - 1];
+      this.fullscreen(level.target, level.width, level.height, P.up, { u_source: t.bloom[i].texture });
+    }
+    gl.disable(gl.BLEND);
+
+    // 7) Výsledný obraz kamery.
+    this.fullscreen(null, t.width, t.height, P.final, {
+      u_scene: t.merged, u_bloom: t.bloom[0].texture, u_resolution: [t.width, t.height], u_time: time,
+      u_exposure: frame.post.exposure, u_haze: frame.post.haze, u_hazeCenter: frame.post.hazeCenter,
+      u_hazeRadius: frame.post.hazeRadius, u_turbulence: frame.post.turbulence, u_glitch: frame.post.glitch,
+      u_fisheye: frame.post.fisheye
+    });
+  }
+
+  // 5) Plameny, vlečky a částice v polovičním rozlišení.
+  renderEffects(frame, sunTint) {
+    const gl = this.gl;
+    const t = this.targets;
+    const P = this.programs;
+    const { camera, sun, time } = frame;
+    const resolution = [t.effectWidth, t.effectHeight];
+    gl.bindFramebuffer(gl.FRAMEBUFFER, t.effectsTarget);
+    gl.viewport(0, 0, t.effectWidth, t.effectHeight);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
+    const { count, split } = frame.particles;
+    const stride = FLOATS_PER_PARTICLE * 4;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.particleBuffer);
+    // Nulová délka by u bufferSubData znamenala celé pole.
+    if (count > 0) gl.bufferSubData(gl.ARRAY_BUFFER, 0, frame.particles.data, 0, count * FLOATS_PER_PARTICLE);
+    // Instancované kreslení úseku: atributy se posunou na první částici úseku.
+    const drawParticles = (first, amount) => {
+      if (amount <= 0) return;
+      this.use(P.particle, {
+        u_viewProj: camera.viewProj, u_right: camera.right, u_up: camera.up, u_forward: camera.forward, u_sun: sun,
+        u_sunColor: sunTint, u_camAlt: camera.altitude, u_env: this.envTexture, u_puff: this.puffTexture,
+        u_dist: t.dist, u_resolution: resolution, u_glowColor: frame.glowColor
+      });
+      gl.bindVertexArray(this.particleVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.particleBuffer);
+      for (const [index, size, offset] of this.particleLayout) {
+        gl.vertexAttribPointer(index, size, gl.FLOAT, false, stride, first * stride + offset);
+      }
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, amount);
+    };
+
+    // Nejdřív kouř za vlečkou, potom plameny a vlečka, nakonec kouř před ní.
+    drawParticles(0, split);
+    for (const jet of frame.jets) {
+      this.use(P.jet, {
+        u_model: jet.model, u_viewProj: camera.viewProj, u_dist: t.dist, u_resolution: resolution,
+        u_power: jet.power, u_time: time, u_vac: jet.vac
+      });
+      this.drawMesh(this.meshes.jet);
+    }
+    gl.enable(gl.CULL_FACE);
+    gl.cullFace(gl.FRONT);
+    for (const plume of frame.plumes) {
+      this.use(P.plume, {
+        u_model: plume.model, u_viewProj: camera.viewProj, u_dist: t.dist, u_resolution: resolution,
+        u_origin: plume.origin, u_axis: plume.axis, u_length: plume.length, u_radius: plume.radius,
+        u_spread: plume.spread, u_bound: plume.bound, u_power: plume.power, u_vac: plume.vac, u_time: time
+      });
+      this.drawMesh(this.meshes.cube);
+    }
+    gl.disable(gl.CULL_FACE);
+    drawParticles(split, count - split);
+  }
+
+  // Barva přímého slunečního světla po průchodu atmosférou (zjednodušeně pro daný výškový bod).
+  sunColor(altitude, sun) {
+    const thickness = Math.exp(-altitude / Shaders.AIR.scaleRayleigh);
+    const airMass = 1 / Math.max(sun[1], 0.05);
+    const { betaRayleigh, betaMie, mieExtinction, scaleRayleigh, scaleMie } = Shaders.AIR;
+    return betaRayleigh.map(beta =>
+      Math.exp(-(beta * scaleRayleigh + betaMie * mieExtinction * scaleMie) * airMass * thickness) * 4.4);
+  }
+}
+
+// ===========================================================================
+// Částice (pára, kouř, prach, námraza, ptáci, plamínky). Poloha každé částice
+// je čistou funkcí času mise, takže přetáčení funguje bez uložené historie.
+// ===========================================================================
+// Částice: poloha(3), velikost, natočení, krytí, záře, barva(3), typ.
+const FLOATS_PER_PARTICLE = 11;
+const MAX_PARTICLES = 6000;
+
+class Particles {
+  // capacity: nejvyšší počet částic v jednom snímku.
+  constructor(capacity) {
+    this.capacity = capacity;
+    this.staging = new Float32Array(capacity * FLOATS_PER_PARTICLE);
+    this.data = new Float32Array(capacity * FLOATS_PER_PARTICLE);
+    this.distance = new Float32Array(capacity);
+    this.order = [];
+    this.count = 0;
+    this.camera = [0, 0, 0];
+    this.random = createRandom(2024);
+    this.padCloud = this.createPadCloud(1000);
+    this.deluge = this.createSet(260);
+    this.trail = this.createTrail();
+    this.ice = this.createIce(240);
+    this.landing = this.createSet(320);
+    this.birds = this.createSet(80);
+    this.continuous = this.createSet(200);
+  }
+
+  // Sada částic s neměnnými náhodnými parametry.
+  createSet(count) {
+    return Array.from({ length: count }, () => Array.from({ length: 10 }, this.random));
+  }
+
+  // Úlomky ledu s neměnným okamžikem odtržení, výškou a rychlostí stupně v té chvíli.
+  createIce(count) {
+    return this.createSet(count).map((r, i) => {
+      const born = -0.4 + (i / count) * 7;
+      const base = Mission.booster(born).position[1];
+      return { born, base, lift: (Mission.booster(born + 0.3).position[1] - base) / 0.3, r };
+    });
+  }
+
+  // Oblak páry a prachu od startovacího stolu; většina vzniká v prvních sekundách.
+  createPadCloud(count) {
+    return this.createSet(count).map((r, i) => {
+      // Část proudu míří přednostně do stran deflektoru.
+      const channel = r[0] < 0.4 ? (r[1] < 0.5 ? 0 : Math.PI) + (r[2] - 0.5) * 0.7 : r[2] * TAU;
+      return { born: -2.6 + 14 * Math.pow(i / count, 1.15), phi: channel, r };
+    });
+  }
+
+  // Časy vzniku stopy za raketou tak, aby na sebe obláčky na dráze navazovaly.
+  createTrail() {
+    const items = [];
+    for (let t = 1.2; t < 150;) {
+      const vehicle = Mission.booster(t);
+      const speed = Math.max(Mission.speed(Mission.booster, t), 1);
+      const spacing = 7 + vehicle.height * 0.0042;
+      items.push({ born: t, vehicle, speed, r: Array.from({ length: 8 }, this.random) });
+      t += clamp(spacing / speed, 0.03, 0.45);
+    }
+    return items;
+  }
+
+  // Přidá částici; světové souřadnice se převedou na relativní ke kameře.
+  emit(x, y, z, size, rotation, alpha, glow, red, green, blue, kind = 0) {
+    if (alpha < 0.006 || this.count >= this.capacity) return;
+    const rx = x - this.camera[0];
+    const ry = y - this.camera[1];
+    const rz = z - this.camera[2];
+    // Zápis po prvcích, aby v každém snímku nevznikala dočasná pole.
+    const s = this.staging;
+    const o = this.count * FLOATS_PER_PARTICLE;
+    s[o] = rx;
+    s[o + 1] = ry;
+    s[o + 2] = rz;
+    s[o + 3] = size;
+    s[o + 4] = rotation;
+    s[o + 5] = alpha;
+    s[o + 6] = glow;
+    s[o + 7] = red;
+    s[o + 8] = green;
+    s[o + 9] = blue;
+    s[o + 10] = kind;
+    this.distance[this.count] = Math.hypot(rx, ry, rz);
+    this.count++;
+  }
+
+  // Sestaví částice pro čas t; vrací počet a index, od kterého leží před vlečkou.
+  update(t, camera, splitDistance) {
+    this.camera = camera;
+    this.count = 0;
+    const engines = Mission.boosterEngines(t).fraction;
+    this.updatePadCloud(t, engines);
+    this.updateTrail(t);
+    this.updateIce(t);
+    this.updateLanding(t);
+    this.updateBirds(t);
+    this.updateVents(t);
+    this.updateEvents(t);
+    return this.sorted(splitDistance);
+  }
+
+  updatePadCloud(t, engines) {
+    if (t < -2.6 || t > 130) return;
+    // Plamen osvětluje oblak, jen dokud je raketa nízko.
+    const flame = engines * (1 - smoothstep(4, 15, t));
+    for (const { born, phi, r } of this.padCloud) {
+      const age = t - born;
+      if (age <= 0) continue;
+      const speed = 14 + r[3] * r[3] * 62;
+      const reach = 6 + r[4] * 5 + (speed / 0.4) * (1 - Math.exp(-0.4 * age));
+      const lift = (1 + r[5] * r[5] * 15) * (1 - Math.exp(-0.55 * age)) / 0.55 + (0.3 + r[6] * 1.5) * Math.max(0, age - 3) * Math.exp(-age / 90);
+      const x = Math.cos(phi) * reach + 1.7 * age;
+      const z = Math.sin(phi) * reach - 0.8 * age;
+      const size = 7 + (16 + r[7] * 24) * (1 - Math.exp(-age * 0.42)) + age * (0.35 + r[8] * 0.5);
+      const alpha = (0.48 + r[9] * 0.38) * smoothstep(0, 0.35, age) * Math.exp(-age / (30 + r[1] * 38));
+      const y = 2 + r[2] * 7 + lift;
+      const glow = flame * Math.exp(-Math.hypot(x, y - 8, z) / 38) * 1.5;
+      // Od bílé páry po okrový zvířený prach.
+      const dust = smoothstep(0.55, 0.95, r[0] * r[6] + (1 - Math.min(1, y / 40)) * 0.35);
+      // Spodek a vnitřek oblaku jsou tmavší než vrchol ozářený Sluncem.
+      const shade = (0.46 + 0.46 * smoothstep(0, 55, y)) * (0.76 + r[5] * 0.4);
+      this.emit(x, y, z, size, r[7] * TAU + age * (r[8] - 0.5) * 0.12, alpha, glow,
+        lerp(0.9, 0.62, dust) * shade, lerp(0.89, 0.52, dust) * shade, lerp(0.88, 0.4, dust) * shade);
+    }
+    this.updateFireball(t);
+    // Vodní tříšť z chlazené desky těsně před zážehem.
+    this.deluge.forEach((r, i) => {
+      const born = -5.2 + (i / this.deluge.length) * 10;
+      const age = t - born;
+      if (age <= 0 || age > 5) return;
+      const reach = 4 + (10 + r[0] * 22) * (1 - Math.exp(-age * 0.9)) / 0.9;
+      const phi = r[1] * TAU;
+      const glow = flame * Math.exp(-reach / 30) * 2;
+      this.emit(Math.cos(phi) * reach, 1.5 + r[2] * 5 + age * (2 + r[3] * 4) - age * age * 0.6, Math.sin(phi) * reach,
+        3 + age * (3 + r[4] * 4), r[5] * TAU, 0.27 * smoothstep(0, 0.3, age) * (1 - age / 5), glow, 0.92, 0.94, 0.96);
+    });
+  }
+
+  // Ohnivé jazyky vyrážející zpod stolu, dokud plamen dosahuje na desku.
+  updateFireball(t) {
+    if (t > 11) return;
+    this.stream(t, -2.3, 9.5, 40, 90, 0.9, (age, k, r, born) => {
+      const strength = smoothstep(-2.3, -0.8, born) * (1 - smoothstep(5, 9.5, born));
+      const phi = r[1] * TAU;
+      const reach = 3 + r[2] * 6 + age * (18 + r[3] * 30);
+      this.emit(Math.cos(phi) * reach, 3 + r[4] * 9 + age * (4 + r[5] * 9), Math.sin(phi) * reach, 5 + age * 20, r[6] * TAU,
+        0.62 * strength * (1 - k), 0, 5.2, 2.0 - k * 1.3, 0.45 - k * 0.3, 1);
+    });
+  }
+
+  updateTrail(t) {
+    for (const { born, vehicle, speed, r } of this.trail) {
+      const age = t - born;
+      if (age <= 0) break;
+      const h = vehicle.height;
+      // Obláček se objeví až za koncem plamene a ve velké výšce se rozplyne.
+      const alpha = 0.58 * smoothstep(150 / speed, 480 / speed, age) * Math.exp(-age / (h < 2500 ? 110 : 190)) * (1 - smoothstep(30000, 52000, h)) * (0.7 + r[7] * 0.5);
+      if (alpha < 0.006) continue;
+      const exhaust = 7 + 40 * (1 - Math.exp(-age * 1.1));
+      const spread = 3 + Math.min(age, 120) * 0.55 + h * 0.0006;
+      const x = vehicle.position[0] - vehicle.axis[0] * exhaust + (r[0] - 0.5) * spread + (2.5 + 6 * Math.sin(h / 1700)) * age;
+      const y = vehicle.position[1] - vehicle.axis[1] * exhaust + (r[1] - 0.5) * spread;
+      const z = (r[2] - 0.5) * spread + 5 * Math.sin(h / 2600 + 1) * age;
+      const size = 11 + 20 * (1 - Math.exp(-age * 0.35)) + age * (0.8 + r[3]) + h * 0.0052;
+      const glow = Math.exp(-age * 2.2) * 0.8;
+      this.emit(x, Math.max(y, 3), z, size, r[4] * TAU, alpha, glow, 0.86, 0.84, 0.82);
+    }
+  }
+
+  // Led a námraza opadávající z nádrží při startu.
+  updateIce(t) {
+    if (t < -0.5 || t > 16) return;
+    for (const { born, base, lift, r } of this.ice) {
+      const age = t - born;
+      if (age <= 0 || age > 6) continue;
+      const phi = r[0] * TAU;
+      const radius = 4.7 + (1 + r[1] * 4) * age;
+      const y = base + 8 + r[2] * 58 + lift * age - 4.9 * age * age;
+      if (y < 0) continue;
+      this.emit(Math.cos(phi) * radius, y, Math.sin(phi) * radius, 0.2 + r[3] * r[3] * 0.75, r[4] * TAU, 0.85, 0, 0.95, 0.97, 1.0, 2);
+    }
+  }
+
+  // Kouř od tří motorů narážejících do stolu při zachycení.
+  updateLanding(t) {
+    if (t < Mission.CATCH - 16) return;
+    this.landing.forEach((r, i) => {
+      const born = 404.5 + (i / this.landing.length) * 16.5;
+      const age = t - born;
+      if (age <= 0) return;
+      const reach = 3 + (8 + r[0] * 24) * (1 - Math.exp(-age * 0.35)) / 0.35;
+      const phi = r[1] * TAU;
+      const power = smoothstep(404, 409, born) * (1 - smoothstep(419.5, 421, born));
+      const y = (r[2] < 0.5 ? 2 + r[3] * 5 : 17 + r[3] * 7) + age * (0.6 + r[4] * 2.4);
+      const glow = Math.exp(-age * 1.6) * 0.9 * (1 - smoothstep(420, 421, t));
+      const x = Math.cos(phi) * reach + 1.9 * age;
+      const z = Math.sin(phi) * reach - 0.6 * age;
+      this.emit(x, y, z, 4 + age * 1.6 + 14 * (1 - Math.exp(-age * 0.4)), r[5] * TAU, 0.26 * power * smoothstep(0, 0.6, age) * Math.exp(-age / 20),
+        glow, 0.82, 0.79, 0.75);
+    });
+  }
+
+  updateBirds(t) {
+    if (t < -2.2 || t > 42) return;
+    for (const r of this.birds) {
+      const age = t + 2 - r[0] * 4;
+      if (age <= 0) continue;
+      const phi = r[1] * TAU;
+      const distance = 90 + r[2] * 300 + (7 + r[3] * 9) * age;
+      const flap = Math.abs(Math.sin(age * (9 + r[4] * 6) + r[5] * 9));
+      // Typ 3 kreslí siluetu křídel; rozpětí mávnutí se předává místo záře.
+      this.emit(Math.cos(phi) * distance + Math.sin(age * 1.3 + r[6] * 9) * 6, 2 + r[7] * 9 + age * (0.7 + r[8] * 2.2),
+        Math.sin(phi) * distance, 1.3, 0, 0.85, flap, 0.06, 0.055, 0.05, 3);
+    }
+  }
+
+  // Trvalý zdroj: částice se cyklicky obnovují po dobu okna [from, to].
+  stream(t, from, to, offset, count, life, spawn) {
+    for (let i = 0; i < count; i++) {
+      const r = this.continuous[(offset + i) % this.continuous.length];
+      const phase = ((i + r[0] * 0.6) / count) * life;
+      const age = (((t - phase) % life) + life) % life;
+      const born = t - age;
+      if (born >= from && born <= to) spawn(age, age / life, r, born);
+    }
+  }
+
+  // Odpouštění kryogenů ze sestavy a nádrží, po zachycení i dohořívání.
+  updateVents(t) {
+    const fade = (k) => smoothstep(0, 0.15, k) * (1 - k);
+    if (t < 0) {
+      [[3.2, 58, 3.4], [-3.9, 84, 2.4], [2.6, 112, 3.8], [0, 24, 4.7]].forEach(([x, y, z], n) => {
+        this.stream(t, -60, -2.4, n * 30, 26, 4.5, (age, k, r) => {
+          this.emit(x * (1 + k * 1.3) + age * 1.8, y - age * (1.6 + r[1]) - age * age * 0.35, z + age * (0.6 + r[2]),
+            1.2 + age * (1.8 + r[3]), r[4] * TAU, 0.34 * fade(k), 0, 0.93, 0.95, 0.98);
+        });
+      });
+    }
+    if (t < 4 || t > 400) {
+      [[-190, 28, -55], [-160, 28, -38], [-168, 6, 22]].forEach(([x, y, z], n) => {
+        this.stream(t, -60, 500, 120 + n * 20, 18, 8, (age, k, r) => {
+          this.emit(x + age * 3.2, y + age * (0.6 - r[1]) * 1.2, z - age * r[2], 2 + age * 2.2, r[3] * TAU, 0.3 * fade(k), 0, 0.93, 0.94, 0.96);
+        });
+      });
+    }
+    if (t > Mission.CATCH + 0.6) {
+      // Zbytkový plamen u paty stupně a šedý dým nad ním.
+      this.stream(t, 420.6, 437, 0, 34, 0.7, (age, k, r, born) => {
+        const strength = 1 - smoothstep(428, 437, born);
+        this.emit(2.6 + (r[1] - 0.5) * 3, 31 + age * (4 + r[2] * 5), 2.8 + (r[3] - 0.5) * 2.5, (1 + r[4] * 1.8) * (1 - k * 0.6), r[5] * TAU,
+          0.75 * strength * (1 - k), 0, 5.5, 1.9 - k, 0.35, 1);
+      });
+      this.stream(t, 420.8, 446, 60, 70, 9, (age, k, r) => {
+        this.emit((r[1] - 0.5) * 8 + age * 2.4, 30 + age * (1 + r[2] * 2.6) - (r[6] > 0.6 ? age * 3.6 : 0), (r[3] - 0.5) * 8 + age * (r[4] - 0.3),
+          2.5 + age * 2.0, r[5] * TAU, 0.2 * fade(k), 0, 0.74, 0.74, 0.75);
+      });
+    }
+  }
+
+  // Krátké jevy vázané na sestavu: kondenzace při Max-Q, plameny oddělení a řídicí trysky.
+  updateEvents(t) {
+    const booster = Mission.booster(t);
+    const local = (x, y, z) => Mission.toWorldFrom(booster, [x, y, z]);
+    if (t > 50 && t < 70) {
+      const strength = smoothstep(50, 56, t) * (1 - smoothstep(62, 70, t));
+      this.stream(t, 0, 500, 0, 90, 0.22, (age, k, r) => {
+        const phi = r[1] * TAU;
+        const radius = 4.8 + k * 6 + r[2] * 1.5;
+        const p = local(Math.cos(phi) * radius, 106 - age * 110 + r[3] * 3, Math.sin(phi) * radius);
+        this.emit(...p, 4 + k * 9, r[4] * TAU, 0.13 * strength * (1 - k), 0, 0.96, 0.97, 1.0);
+      });
+    }
+    if (t > 159.2 && t < 164) {
+      const strength = smoothstep(159.2, 159.8, t) * (1 - smoothstep(162, 164, t));
+      this.stream(t, 159.2, 164, 90, 110, 0.3, (age, k, r) => {
+        const phi = (Math.floor(r[1] * 24) / 24) * TAU;
+        const radius = 4.7 + age * (30 + r[2] * 40);
+        const p = local(Math.cos(phi) * radius, 70 - age * 20, Math.sin(phi) * radius);
+        this.emit(...p, 1.6 + age * 24, r[3] * TAU, 0.6 * strength * (1 - k), 0, 7, 3.6 - 2.5 * k, 2.2 - 1.8 * k, 1);
+      });
+    }
+    // Pulzy plynových trysek při přetáčení a za letu vakuem.
+    for (const [from, to] of [[163, 178], [229, 300]]) {
+      if (t < from || t > to) continue;
+      for (let n = 0; n < 4; n++) {
+        const pulse = noise1(t * 2.1 + n * 17) > 0.25;
+        if (!pulse) continue;
+        const side = n < 2 ? 1 : -1;
+        for (let i = 0; i < 12; i++) {
+          const r = this.continuous[(n * 12 + i) % this.continuous.length];
+          const reach = ((t * 2.4 + i / 12) % 1) * 16;
+          const p = local(side * (4.6 + reach), 67.5 + (r[1] - 0.5) * reach * 0.6, (n % 2 ? 2 : -2) + (r[2] - 0.5) * reach * 0.6);
+          this.emit(...p, 0.7 + reach * 0.42, r[3] * TAU, 0.3 * (1 - reach / 16), 0, 0.97, 0.98, 1.0);
+        }
+      }
+    }
+  }
+
+  // Seřadí částice od nejvzdálenější a zapíše je do výsledného pole.
+  sorted(splitDistance) {
+    const order = this.order;
+    order.length = this.count;
+    for (let i = 0; i < this.count; i++) order[i] = i;
+    order.sort((a, b) => this.distance[b] - this.distance[a]);
+    let split = 0;
+    for (let n = 0; n < order.length; n++) {
+      const i = order[n];
+      for (let k = 0; k < FLOATS_PER_PARTICLE; k++) this.data[n * FLOATS_PER_PARTICLE + k] = this.staging[i * FLOATS_PER_PARTICLE + k];
+      if (this.distance[i] > splitDistance) split = n + 1;
+    }
+    return { data: this.data, count: this.count, split };
+  }
+}
+
+// ===========================================================================
+// Režie přenosu: pevný sled záběrů a ručně volitelné kamery.
+// Záběr vrací polohu, cíl, svislici, úhel záběru a druh kamery.
+// ===========================================================================
+const Cameras = (() => {
+  const UP = [0, 1, 0];
+
+  const direction = (vehicle, v) => Vec.sub(Mission.toWorldFrom(vehicle, v), vehicle.position);
+  const middle = (vehicle, height = 55) => Vec.mad(vehicle.position, vehicle.axis, height);
+  // Úhel záběru, do kterého se vejde objekt dané výšky.
+  const fit = (size, eye, target) => clamp(2 * Math.atan(size / 2 / Vec.length(Vec.sub(target, eye))) / DEG, 0.25, 45);
+
+  // Palubní kamera pevně spojená s trupem.
+  const onboard = (vehicle, eye, target, fov, up = [-1, 0, 0]) => ({
+    eye: Mission.toWorldFrom(vehicle, eye), target: Mission.toWorldFrom(vehicle, target), up: direction(vehicle, up), fov, kind: 'onboard'
+  });
+
+  // Pozemní sledovací teleskop se zoomem podle vzdálenosti.
+  const tracker = (eye, vehicle, size, height = 55) => {
+    const target = middle(vehicle, height);
+    return { eye, target, up: UP, fov: fit(size, eye, target), kind: 'tele' };
+  };
+
+  const ground = (eye, target, fov) => ({ eye, target, up: UP, fov, kind: 'ground' });
+  const chase = (focus, offset, fov) => ({ eye: Vec.add(focus, offset), target: focus, up: UP, fov, kind: 'chase' });
+
+  // Kamera kroužícího dronu kolem rampy.
+  const orbit = (angle, radius, height, target, fov) => ({
+    eye: [Math.cos(angle) * radius, height, Math.sin(angle) * radius], target, up: UP, fov, kind: 'drone'
+  });
+
+  const boosterAft = b => onboard(b, [-6.3, 50, 2.6], [-5.0, 0, 0.6], 82);
+  const shipAft = s => onboard(s, [-7.4, 13, 3.4], [-3.6, -45, 0], 68);
+
+  // Sled záběrů: [od času, popisek kamery, funkce záběru].
+  const SHOTS = [
+    [-15, 'Dron · Starbase', t => orbit(2.2 + (t + 15) * 0.028, 520, 135, [0, 66, -8], 21)],
+    [-9, 'Kamera u rampy', t => ground([-105, 18, 165], [0, 84, -7], 30 - (t + 9) * 0.55)],
+    [-3.6, 'Kamera stolu', t => ground([78, 13, 150], [0, 34 + Math.max(0, t) * 4, -4], 31)],
+    [2.0, 'Dálkový záběr', (t, b) => ground([-640, 6, 930], [b.position[0], Math.max(70, b.position[1] * 0.92 + 45), -6], 17)],
+    [11, 'Letecký záběr', (t, b) => ({ eye: [330 + (t - 11) * 6, 300, 520], target: middle(b, 30), up: UP, fov: 31, kind: 'drone' })],
+    [18.5, 'Sledovací teleskop', (t, b) => tracker([-2600, 12, 3900], b, 340)],
+    [31, 'Palubní · Super Heavy', (t, b) => boosterAft(b)],
+    [46, 'Sledovací teleskop', (t, b) => tracker([-5200, 15, 6800], b, 300)],
+    [74, 'Dálkový teleskop', (t, b) => tracker([-9000, 20, 9500], b, 520)],
+    [100, 'Palubní · Super Heavy', (t, b) => boosterAft(b)],
+    [126, 'Dálkový teleskop', (t, b) => tracker([-9000, 20, 14000], b, 1150, -90)],
+    [149, 'Sledovací kamera', (t, b) => chase(middle(b, 66), [-70 - (t - 149) * 1.5, 16, 190], 38)],
+    [163.4, 'Palubní · Starship', (t, b, s) => shipAft(s)],
+    [170, 'Sledovací kamera', (t, b) => chase(middle(b, 38), [-90, 50, 250], 34)],
+    [182, 'Palubní · Super Heavy', (t, b) => onboard(b, [6.4, 56, 3], [4.9, 0, 0.4], 84, [1, 0, 0])],
+    [204, 'Doprovodná kamera', (t, b) => chase(middle(b, 20), [60, 45, 250], 44)],
+    [219.6, 'Kamera · mezistupeň', (t, b) => chase(middle(b, 74 + (t - 219.6) * 0.8), [24, 24 - (t - 219.6), 52], 52)],
+    [233, 'Doprovodná kamera', (t, b) => chase(middle(b, 40), [50 - (t - 233), 75, 135], 40)],
+    [268, 'Palubní · mřížové kormidlo', (t, b) => onboard(b, [-4.1, 68.5, 4.1], [-9.5, 34, 7], 74)],
+    [330, 'Palubní · Super Heavy', (t, b) => boosterAft(b)],
+    [362, 'Sledovací teleskop', (t, b) => tracker([-2100, 8, 2600], b, 250, 36)],
+    [388, 'Teleskop u rampy', (t, b) => tracker([-760, 12, 760], b, 260, 20)],
+    [401.5, 'Dálkový záběr', (t, b) => ground([-240, 7, 350], [b.position[0] * 0.5, Math.max(82, b.position[1] * 0.6 + 45), -5], 38)],
+    [408, 'Kamera pod věží', (t, b) => ground([34, 2.5, 66], [0, Math.max(88, b.position[1] + 26), -3], 58)],
+    [413.5, 'Kamera ramen', () => ground([50, 116, 52], [0, 93, -1], 42)],
+    [423, 'Kamera u rampy', t => ground([-66 + (t - 423) * 1.2, 44, 132 - (t - 423) * 1.6], [0, 76, -8], 40)],
+    [433, 'Dron · Starbase', t => orbit(2.0 + (t - 433) * 0.035, 400 + (t - 433) * 6, 118, [0, 74, -12], 25)]
+  ];
+
+  // Ručně volitelné kamery (klávesy 1–7).
+  const MANUAL = [
+    ['Rampa', (t, b) => ground([-105, 14, 175], middle(b, 45), 42)],
+    ['Sledovací teleskop', (t, b) => tracker([-4200, 12, 5200], b, 300)],
+    ['Vrchol věže', (t, b) => ({ eye: [13, 157, -8], target: middle(b, 40), up: UP, fov: 58, kind: 'ground' })],
+    ['Palubní · Super Heavy', (t, b) => boosterAft(b)],
+    ['Palubní · Starship', (t, b, s) => shipAft(s)],
+    ['Doprovodná kamera', (t, b) => chase(middle(b, 40), [-70, 35, 210], 40)],
+    ['Dron', (t, b) => orbit(2.1 + t * 0.012, 460, 150, b.height < 2000 ? middle(b, 45) : [0, 70, 0], 28)]
+  ];
+
+  // Záběr pro čas t; manual je index ruční kamery, nebo -1 pro automatickou režii.
+  function view(t, manual) {
+    // Čas mise nikdy nepředchází prvnímu záběru.
+    const [label, shot] = manual >= 0 ? MANUAL[manual] : SHOTS.filter(([from]) => t >= from).pop().slice(1);
+    return { ...shot(t, Mission.booster(t), Mission.ship(t)), label };
+  }
+
+  return { view, MANUAL_LABELS: MANUAL.map(([label]) => label) };
+})();
+
+// ===========================================================================
+// Sestavení snímku: z času mise a záběru kamery vznikne seznam objektů,
+// plamenů, vleček, světel a parametrů obrazu pro renderer.
+// ===========================================================================
+const Scene = (() => {
+  // Slunce nízko nad mořem na jihovýchodě (ráno).
+  const SUN = Vec.normalize([0.6, 0.34, 0.56]);
+  const particles = new Particles(MAX_PARTICLES);
+
+  // Kamera: z polohy a cíle spočítá bázi, matice a výšku nad zakřivenou Zemí.
+  function buildCamera(view, aspect, shake, time) {
+    const radius = Mission.EARTH_RADIUS;
+    const eye = [view.eye[0], view.eye[1], view.eye[2]];
+    const ground = -(eye[0] * eye[0] + eye[2] * eye[2]) / (2 * radius);
+    eye[1] = Math.max(eye[1], ground + 1.5);
+
+    let forward = Vec.normalize(Vec.sub(view.target, eye));
+    let [right, up] = Vec.basis(forward, view.up);
+    // Na výšku orientované okno rozšíří svislý úhel, aby se záběr neořízl.
+    let halfTan = Math.tan((view.fov * DEG) / 2);
+    if (aspect < 1.4) halfTan *= Math.pow(1.4 / aspect, 0.8);
+
+    // Chvění stativu a zvukové vlny vyjádřené pootočením objektivu.
+    const jitter = shake * halfTan * 0.009;
+    forward = Vec.normalize(Vec.mad(Vec.mad(forward, right, noise1(time * 17) * jitter + noise1(time * 41) * jitter * 0.5),
+      up, noise1(time * 19 + 40) * jitter + noise1(time * 47) * jitter * 0.5));
+    [right, up] = Vec.basis(forward, up);
+
+    const fovY = 2 * Math.atan(halfTan);
+    const viewProj = Mat4.multiply(Mat4.perspective(fovY, aspect, 0.5, FAR_PLANE), Mat4.view(forward, right, up));
+    const centered = [eye[0], eye[1] + radius, eye[2]];
+    return {
+      position: eye, forward, right, up, viewProj,
+      tan: [halfTan * aspect, halfTan],
+      altitude: Math.max(1, eye[1] - ground),
+      localUp: Vec.normalize(centered)
+    };
+  }
+
+  // Poloha bodu na obrazovce v souřadnicích 0..1, nebo null za kamerou.
+  function project(camera, point) {
+    const rel = Vec.sub(point, camera.position);
+    const depth = Vec.dot(rel, camera.forward);
+    if (depth <= 1) return null;
+    return {
+      x: 0.5 + Vec.dot(rel, camera.right) / depth / camera.tan[0] / 2,
+      y: 0.5 + Vec.dot(rel, camera.up) / depth / camera.tan[1] / 2,
+      depth
+    };
+  }
+
+  // Matice vozidla relativně ke kameře (náklon v rovině letu).
+  function vehicleModel(position, pitch, camera) {
+    const c = Math.cos(pitch);
+    const s = Math.sin(pitch);
+    return Mat4.fromBasis([c, -s, 0], [s, c, 0], [0, 0, 1], Vec.sub(position, camera.position));
+  }
+
+  // Hlasitost motorů v místě kamery; zvuk k pozemní kameře dorazí se zpožděním.
+  function loudness(t, camera, onboard) {
+    if (onboard) return { level: Mission.boosterEngines(t).fraction, distance: 30 };
+    const distance = Vec.length(Vec.sub(Mission.booster(t).position, camera));
+    const emitted = t - distance / 343;
+    const near = Vec.length(Vec.sub(Mission.booster(emitted).position, camera));
+    return { level: Mission.boosterEngines(emitted).fraction / (1 + Math.pow(near / 900, 1.4)), distance: near };
+  }
+
+  // Obálka objemové vlečky kolem osy od bodu origin.
+  function plume(origin, axis, camera, options) {
+    const { length, radius, spread, vac, power } = options;
+    const bound = 1.5 * (radius + spread * length + 34 * vac);
+    const rel = Vec.sub(origin, camera.position);
+    const x = Vec.normalize(Vec.cross(axis, Math.abs(axis[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0]));
+    const z = Vec.cross(x, axis);
+    return {
+      origin: rel, axis, length, radius, spread, vac, power, bound,
+      model: Mat4.fromBasis(Vec.scale(x, bound), Vec.scale(axis, length / 2), Vec.scale(z, bound), Vec.mad(rel, axis, length / 2))
+    };
+  }
+
+  // Plamen jedné trysky: matice kužele posazeného pod motor; phase rozlišuje chvění.
+  function addJet(jets, model, [x, z], type, length, power, vac, time, phase) {
+    const radius = type.jetRadius;
+    const flicker = 1 + noise1(time * 23 + phase) * 0.14;
+    const local = Mat4.fromBasis([radius, 0, 0], [0, length * flicker, 0], [0, 0, radius], [x, type.jetY, z]);
+    jets.push({ model: Mat4.multiply(model, local), power, vac });
+  }
+
+  // Popis snímku: t = čas mise, time = čas animací, manual = ruční kamera, aspect = poměr stran.
+  function build(t, time, manual, aspect) {
+    const view = Cameras.view(t, manual);
+    const booster = Mission.booster(t);
+    const ship = Mission.ship(t);
+    const engines = Mission.boosterEngines(t);
+    const shipLit = Mission.shipEngines(t);
+    const onboard = view.kind === 'onboard';
+
+    const sound = loudness(t, view.eye, onboard);
+    const maxQ = smoothstep(40, 60, t) * (1 - smoothstep(70, 95, t));
+    const shake = onboard ? engines.fraction * 0.35 + maxQ * 0.5 + (engines.total ? 0.08 : 0.03)
+      : sound.level * 1.3 + (view.kind === 'tele' ? 0.1 : 0.015);
+    const camera = buildCamera(view, aspect, shake, time);
+
+    const vac = smoothstep(9000, 62000, booster.height);
+    const boosterModel = vehicleModel(booster.position, booster.pitch, camera);
+    const shipModel = vehicleModel(ship.position, ship.pitch, camera);
+    const fraction = engines.fraction;
+
+    // ---------------- Pevné objekty ----------------
+    const meshes = [];
+    const coldness = 1 - smoothstep(20, 110, t);
+    meshes.push({
+      mesh: 'booster', model: boosterModel, frost: coldness, frostBands: [7, 37, 41, 62],
+      soot: smoothstep(166, 215, t) * 0.55 + smoothstep(340, 385, t) * 0.4,
+      heat: smoothstep(340, 362, t) * (1 - smoothstep(378, 392, t)),
+      glow: [engines.center, engines.inner, engines.outer].map((lit, ring) => lit / Mission.BOOSTER_RINGS[ring])
+    });
+    // Mezistupeň po odhození volně odplouvá od nosu stupně.
+    const jettison = t - Mission.RING_JETTISON;
+    if (jettison < 0) meshes.push({ mesh: 'hotStageRing', model: boosterModel });
+    else if (jettison < 40) {
+      const axis = Mission.booster(Mission.RING_JETTISON).axis;
+      const drift = Vec.add(Vec.scale(axis, 3.4 * jettison), [0, 0, 0.5 * jettison]);
+      const center = Mission.BOOSTER_HEIGHT - 1;
+      const tumble = vehicleModel(Vec.add(Vec.mad(booster.position, booster.axis, center), drift), booster.pitch + jettison * 0.14, camera);
+      meshes.push({ mesh: 'hotStageRing', model: Mat4.multiply(tumble, Mat4.translate([0, -center, 0])) });
+    }
+    meshes.push({
+      mesh: 'ship', model: shipModel, frost: coldness, frostBands: [5, 17, 21, 31],
+      glow: [shipLit / Mission.SHIP_ENGINE_COUNT, 0, 0]
+    });
+
+    const toGround = Math.hypot(camera.position[0], camera.position[2]);
+    if (toGround < 120000) {
+      const origin = Mat4.translate(Vec.scale(camera.position, -1));
+      const arms = Mission.arms(t);
+      const armAt = (side, angle) => Mat4.multiply(
+        Mat4.translate(Vec.sub([side * Models.ARM_PIVOT_X, arms.height, Models.ARM_PIVOT_Z], camera.position)), Mat4.rotateY(angle));
+      meshes.push(
+        { mesh: 'tower', model: origin },
+        { mesh: 'launchMount', model: origin },
+        { mesh: 'site', model: origin },
+        { mesh: 'carriage', model: Mat4.translate(Vec.sub([0, arms.height, 0], camera.position)) },
+        { mesh: 'armLeft', model: armAt(-1, -arms.open) },
+        { mesh: 'armRight', model: armAt(1, arms.open) },
+        {
+          mesh: 'quickDisconnectArm',
+          model: Mat4.multiply(Mat4.translate(Vec.sub(Models.QD_PIVOT, camera.position)), Mat4.rotateY(-Mission.quickDisconnect(t)))
+        }
+      );
+      // Drobná vegetace by z velké výšky jen zrnila.
+      if (camera.altitude < 900) meshes.push({ mesh: 'bushes', model: origin });
+    }
+
+    // ---------------- Plameny a vlečky ----------------
+    const jets = [];
+    const plumes = [];
+    let lightPosition = [0, -1000, 0];
+    let lightColor = [0, 0, 0];
+    if (engines.total > 0) {
+      const strength = lerp(9, 6, vac);
+      Models.BOOSTER_ENGINES.filter((_, i) => Mission.boosterEngineLit(engines, i)).forEach((position, i) =>
+        addJet(jets, boosterModel, position, Models.ENGINE_TYPES.booster, strength, strength, vac, time, i * 7.7));
+      const size = engines.total > 13 ? 2 : engines.total > 3 ? 1 : 0;
+      const origin = Vec.mad(booster.position, booster.axis, -2.4);
+      const axis = Vec.scale(booster.axis, -1);
+      plumes.push(plume(origin, axis, camera, {
+        length: lerp([80, 145, 260][size], [220, 450, 900][size], vac),
+        radius: [1.9, 3.5, 5.4][size],
+        spread: lerp(0.072, 0.4, vac),
+        vac,
+        power: (0.45 + 0.55 * Math.sqrt(fraction)) * (1 + noise1(time * 13) * 0.08)
+      }));
+      lightPosition = Vec.sub(Vec.mad(booster.position, booster.axis, -16), camera.position);
+      lightColor = Vec.scale([1.0, 0.56, 0.24], 30 * Math.sqrt(fraction) * (1 + noise1(time * 29) * 0.12));
+    }
+    if (shipLit > 0) {
+      Models.SHIP_ENGINES.slice(0, shipLit).forEach((position, i) => {
+        const type = Models.shipEngineType(i);
+        addJet(jets, shipModel, position, type, type.jetLength, 4.5, vac, time, 0);
+      });
+      plumes.push(plume(Vec.mad(ship.position, ship.axis, -2.2), Vec.scale(ship.axis, -1), camera, {
+        length: t < Mission.SEPARATION ? 45 : 320, radius: 2.8, spread: 0.24, vac, power: 0.42
+      }));
+    }
+
+    // ---------------- Částice ----------------
+    const tail = Vec.mad(booster.position, booster.axis, -35);
+    const splitDistance = engines.total > 0 ? Vec.length(Vec.sub(tail, camera.position)) : 0;
+    const cloud = particles.update(t, camera.position, splitDistance);
+
+    // ---------------- Stíny a obraz ----------------
+    const nearPad = Vec.length(Vec.sub(view.target, [0, 70, 0])) < 170;
+    const focus = nearPad ? [0, 62, -6] : view.target;
+
+    let haze = 0;
+    let hazeCenter = [0.5, 0.5];
+    let hazeRadius = 0.1;
+    // Chvění horkého vzduchu patří pod trysky, ne přes trup a věž.
+    const hot = project(camera, Vec.mad(booster.position, booster.axis, -62));
+    if (hot && engines.total > 0 && !onboard && vac < 0.5) {
+      hazeCenter = [hot.x, hot.y];
+      hazeRadius = clamp(18 / (hot.depth * camera.tan[1] * 2), 0.02, 0.2);
+      haze = 0.0035 * (1 - vac * 2) * clamp(hazeRadius * 8, 0.2, 1);
+    }
+    // Občasné výpadky telemetrického obrazu z palubních kamer.
+    const glitch = onboard && [[100.1, 0.4], [168.2, 0.5], [182.1, 0.35], [345.5, 0.7], [351, 0.3]].some(([from, length]) => t > from && t < from + length) ? 0.55 : 0;
+
+    return {
+      t, time, camera, sun: SUN, meshes, jets, plumes, particles: cloud,
+      light: { position: lightPosition, color: lightColor },
+      glowColor: Vec.scale([1.0, 0.34, 0.07], 2.4),
+      shadowFocus: Vec.sub(focus, camera.position),
+      shadowHalf: nearPad ? 135 : 95,
+      scorch: smoothstep(-1, 7, t),
+      wet: smoothstep(-5.5, -2, t),
+      post: {
+        exposure: 0.92 - 0.2 * fraction * (1 - smoothstep(200, 900, sound.distance)),
+        haze, hazeCenter, hazeRadius,
+        turbulence: view.kind === 'tele' ? 0.0007 : view.kind === 'ground' ? 0.00025 : 0,
+        glitch,
+        fisheye: onboard ? 0.22 : 0
+      },
+      view, sound, booster, ship, engines, shipLit
+    };
+  }
+
+  return { build };
+})();
+
+// ===========================================================================
+// Přenosová grafika: telemetrie, hodiny mise, časová osa, komentář a ovládání.
+// ===========================================================================
+class Hud {
+  // handlers: { seek(playbackSeconds) } — reakce na klik do časové osy.
+  constructor(handlers) {
+    this.element = id => document.getElementById(id);
+    this.handlers = handlers;
+    this.cache = new Map();
+    const [center, inner, outer] = Mission.BOOSTER_RINGS;
+    this.buildEngineDiagram(this.element('boosterEngines'), [[center, 9, 6], [inner, 23, 5.6], [outer, 39, 5.2]]);
+    this.buildEngineDiagram(this.element('shipEngines'), [[3, 12, 9], [3, 30, 12]]);
+    this.boosterDots = [...this.element('boosterEngines').children].filter(c => c.classList.contains('engine'));
+    this.shipDots = [...this.element('shipEngines').children].filter(c => c.classList.contains('engine'));
+    this.buildTimeline();
+  }
+
+  // Vytvoří prvek SVG s atributy a volitelným textem.
+  svg(tag, attributes, text) {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+    if (text) node.textContent = text;
+    return node;
+  }
+
+  // Schéma motorů; rings = [počet, poloměr prstence, poloměr tečky].
+  buildEngineDiagram(root, rings) {
+    root.append(this.svg('circle', { cx: 0, cy: 0, r: 46, class: 'engine-ring' }));
+    rings.forEach(([count, radius, size], ring) => {
+      for (let i = 0; i < count; i++) {
+        const angle = (i / count) * TAU - Math.PI / 2 + (ring === 1 && count === 3 ? Math.PI / 3 : 0);
+        root.append(this.svg('circle', { cx: Math.cos(angle) * radius, cy: Math.sin(angle) * radius, r: size, class: 'engine' }));
+      }
+    });
+  }
+
+  // Časová osa v jednotkách přehrávání, takže zrychlené úseky nezabírají celou šířku.
+  buildTimeline() {
+    const root = this.element('timeline');
+    this.total = Mission.toPlayback(Mission.END);
+    root.append(this.svg('rect', { x: 20, y: 25, width: 960, height: 2, class: 'track' }));
+    this.progress = this.svg('rect', { x: 20, y: 25, width: 0, height: 2, class: 'progress' });
+    root.append(this.progress);
+    let last = -100;
+    let row = 0;
+    this.marks = Mission.EVENTS.filter(e => e.label).map(event => {
+      const position = this.axisX(Mission.toPlayback(event.t));
+      // Popisky blízko sebe se střídají nad a pod osou.
+      row = position - last < 92 ? 1 - row : 0;
+      last = position;
+      const dot = this.svg('circle', { cx: position, cy: 26, r: 4.5, class: 'mark' });
+      const label = this.svg('text', { x: position, y: row ? 46 : 14, class: 'mark-label' }, event.label);
+      root.append(dot, label);
+      return { t: event.t, dot, label };
+    });
+    this.head = this.svg('circle', { cx: 20, cy: 26, r: 6, class: 'head' });
+    root.append(this.head);
+    root.addEventListener('click', event => {
+      const box = root.getBoundingClientRect();
+      const position = ((event.clientX - box.left) / box.width) * 1000;
+      this.handlers.seek(clamp((position - 20) / 960, 0, 1) * this.total);
+    });
+  }
+
+  // Vodorovná souřadnice na ose pro daný čas přehrávání.
+  axisX(playback) {
+    return 20 + (playback / this.total) * 960;
+  }
+
+  // Zapíše text jen při změně, aby se zbytečně nepřekresloval DOM.
+  text(id, value) {
+    if (this.cache.get(id) === value) return;
+    this.cache.set(id, value);
+    this.element(id).textContent = value;
+  }
+
+  // Přepne třídu prvku podle podmínky.
+  toggle(id, name, on) {
+    this.element(id).classList.toggle(name, on);
+  }
+
+  // Hodiny mise ve tvaru T±hh:mm:ss.
+  formatClock(t) {
+    const seconds = Math.floor(Math.abs(t < 0 ? Math.floor(t) : t));
+    const pad = n => String(n).padStart(2, '0');
+    return `T${t < 0 ? '−' : '+'}${pad(Math.floor(seconds / 3600))}:${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}`;
+  }
+
+  // Telemetrie jednoho stupně: rychlost v m/s, výška v km, palivo v procentech.
+  vehicle(prefix, speed, altitude, fuel) {
+    this.text(`${prefix}Speed`, Math.round(speed * 3.6).toLocaleString('cs-CZ'));
+    this.text(`${prefix}Altitude`, altitude < 10 ? altitude.toFixed(1).replace('.', ',') : String(Math.round(altitude)));
+    // Spotřeba okysličovadla a metanu běží mírně rozdílně.
+    this.element(`${prefix}Lox`).setAttribute('width', (fuel * 1.2).toFixed(1));
+    this.element(`${prefix}Methane`).setAttribute('width', (Math.min(100, fuel * 1.04) * 1.2).toFixed(1));
+  }
+
+  // Promítne aktuální snímek do grafiky; playback = čas přehrávání v sekundách.
+  update(frame, playback) {
+    const { t, view, engines, shipLit, booster, ship } = frame;
+    this.text('clock', this.formatClock(t));
+    const atPad = h => Math.max(0, h - Mission.MOUNT_TOP) / 1000;
+    const boosterSpeed = t > Mission.CATCH + 1 ? 0 : Mission.speed(Mission.booster, t);
+    this.vehicle('booster', t < 0 ? 0 : boosterSpeed, t > Mission.CATCH ? 0 : atPad(booster.height), Mission.boosterFuel(t));
+    this.vehicle('ship', t < 0 ? 0 : Mission.speed(Mission.ship, t), atPad(ship.height - (t < Mission.SEPARATION ? Mission.BOOSTER_HEIGHT : 0)), Mission.shipFuel(t));
+    this.boosterDots.forEach((dot, i) => dot.classList.toggle('on', Mission.boosterEngineLit(engines, i)));
+    this.shipDots.forEach((dot, i) => dot.classList.toggle('on', i < shipLit));
+
+    this.text('cameraName', view.label);
+    const rate = Mission.rateAt(t);
+    this.text('warp', rate > 1 ? `▶▶ Sestřih ${rate}×` : '');
+
+    const current = Mission.EVENTS.filter(e => e.t <= t).pop();
+    this.text('captionText', current ? current.caption : '');
+    // Komentář zůstane na obrazovce jen několik sekund přehrávání.
+    this.toggle('caption', 'visible', !!current && playback - Mission.toPlayback(current.t) < 6.5);
+
+    const position = this.axisX(playback);
+    this.progress.setAttribute('width', (position - 20).toFixed(1));
+    this.head.setAttribute('cx', position.toFixed(1));
+    for (const mark of this.marks) {
+      mark.dot.classList.toggle('passed', t >= mark.t);
+      mark.label.classList.toggle('passed', t >= mark.t);
+    }
+    // Palubní kamery mají vlastní popisek signálu.
+    this.toggle('signal', 'visible', view.kind === 'onboard');
+  }
+}
+
+// ===========================================================================
+// Zvuk přenosu syntetizovaný přes Web Audio: hukot a praskání motorů, vítr,
+// sonické třesky, dosednutí na ramena a jásot davu.
+// ===========================================================================
+class Audio3D {
+  constructor() {
+    this.context = null;
+    this.enabled = false;
+    this.lastTime = null;
+  }
+
+  // Zvukový kontext lze spustit až po akci uživatele.
+  toggle() {
+    this.enabled = !this.enabled;
+    if (this.enabled && !this.context) this.create();
+    if (this.context) {
+      if (this.enabled) this.context.resume();
+      else this.context.suspend();
+    }
+    return this.enabled;
+  }
+
+  create() {
+    const context = new AudioContext();
+    this.context = context;
+    this.master = context.createDynamicsCompressor();
+    const volume = context.createGain();
+    volume.gain.value = 0.85;
+    this.master.connect(volume).connect(context.destination);
+
+    const random = createRandom(5);
+    const buffer = fill => {
+      const data = context.createBuffer(1, context.sampleRate * 5, context.sampleRate);
+      fill(data.getChannelData(0));
+      return data;
+    };
+    this.white = buffer(out => out.forEach((_, i) => { out[i] = random() * 2 - 1; }));
+    // Hnědý šum pro hluboký hukot.
+    const brown = buffer(out => {
+      let value = 0;
+      for (let i = 0; i < out.length; i++) {
+        value = (value + (random() * 2 - 1) * 0.02) / 1.02;
+        out[i] = value * 3.5;
+      }
+    });
+    // Praskání: řídké krátké rázy s rychlým dozvukem.
+    const crackle = buffer(out => {
+      let energy = 0;
+      for (let i = 0; i < out.length; i++) {
+        if (random() < 0.0022) energy = 0.3 + random() * random();
+        out[i] = (random() * 2 - 1) * energy;
+        energy *= 0.985;
+      }
+    });
+
+    this.rumble = this.loop(brown, 'lowpass', 400, 0.6);
+    this.roar = this.loop(this.white, 'bandpass', 620, 0.5);
+    this.crackle = this.loop(crackle, 'bandpass', 1500, 0.45);
+    this.wind = this.loop(brown, 'bandpass', 260, 0.7);
+    this.crowd = this.loop(this.white, 'bandpass', 1150, 1.4);
+  }
+
+  // Nekonečná smyčka s filtrem a vlastní hlasitostí.
+  loop(buffer, type, frequency, q) {
+    const context = this.context;
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+    const filter = context.createBiquadFilter();
+    filter.type = type;
+    filter.frequency.value = frequency;
+    filter.Q.value = q;
+    const gain = context.createGain();
+    gain.gain.value = 0;
+    source.connect(filter).connect(gain).connect(this.master);
+    source.start(0, Math.random() * buffer.duration);
+    return { filter, gain };
+  }
+
+  // Jednorázový úder: sonický třesk nebo dosednutí.
+  thump(frequency, strength, length) {
+    const context = this.context;
+    const now = context.currentTime;
+    const oscillator = context.createOscillator();
+    oscillator.frequency.setValueAtTime(frequency, now);
+    oscillator.frequency.exponentialRampToValueAtTime(frequency * 0.4, now + length);
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(strength, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + length);
+    oscillator.connect(gain).connect(this.master);
+    oscillator.start(now);
+    oscillator.stop(now + length);
+
+    const noise = context.createBufferSource();
+    noise.buffer = this.white;
+    const filter = context.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = frequency * 14;
+    const noiseGain = context.createGain();
+    noiseGain.gain.setValueAtTime(strength * 0.7, now);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + length * 0.6);
+    noise.connect(filter).connect(noiseGain).connect(this.master);
+    noise.start(now, 1);
+    noise.stop(now + length);
+  }
+
+  // Nastaví hlasitosti podle snímku (vzdálenost, tah, druh kamery).
+  update(frame, playing) {
+    if (!this.context || !this.enabled) return;
+    const { t, sound, view } = frame;
+    const onboard = view.kind === 'onboard';
+    const now = this.context.currentTime;
+    const set = (node, value) => node.gain.gain.setTargetAtTime(playing ? value : 0, now, 0.12);
+    const level = Math.sqrt(clamp(sound.level, 0, 1));
+    // Vzdálenost odřezává vysoké frekvence.
+    const cutoff = onboard ? 320 : 2600 / (1 + sound.distance / 1400) + 110;
+    this.rumble.filter.frequency.setTargetAtTime(cutoff, now, 0.2);
+    set(this.rumble, level * (onboard ? 0.75 : 1.25));
+    set(this.roar, level * (onboard ? 0.05 : 0.32 / (1 + sound.distance / 1800)));
+    set(this.crackle, level * (onboard ? 0.02 : 0.9 / (1 + sound.distance / 2600)));
+    set(this.wind, onboard ? 0.1 * Math.exp(-frame.booster.height / 25000) + 0.01 : 0.06);
+    const cheer = Mission.CATCH + 0.4;
+    set(this.crowd, t > cheer ? 0.07 * smoothstep(cheer, Mission.CATCH + 2, t) * (1 - smoothstep(434, 444, t)) * (0.7 + 0.3 * noise1(t * 7)) : 0);
+
+    // Třesky a náraz se spustí ve chvíli, kdy je čas mise právě překročí.
+    if (playing && this.lastTime !== null && t > this.lastTime && t - this.lastTime < 2) {
+      const passed = moment => this.lastTime < moment && t >= moment;
+      for (const moment of [398, 398.22, 398.6]) if (passed(moment)) this.thump(62, 0.9, 0.7);
+      if (passed(Mission.CATCH)) this.thump(130, 0.5, 0.9);
+      if (passed(Mission.SEPARATION)) this.thump(48, 0.5, 1.2);
+    }
+    this.lastTime = t;
+  }
+}
+
+// ===========================================================================
+// Spuštění přenosu: hlavní smyčka, ovládání a parametry v adrese stránky
+// (?t=čas mise&pause=1&hud=0&cam=1..7).
+// ===========================================================================
+(() => {
+  const canvas = document.getElementById('view');
+  const element = id => document.getElementById(id);
+  const params = new URLSearchParams(location.search);
+  const total = Mission.toPlayback(Mission.END);
+
+  // Zobrazí chybovou zprávu přes celé okno.
+  const showError = message => {
+    element('error').textContent = message;
+    element('error').classList.add('visible');
+  };
+
+  let renderer;
+  try {
+    renderer = new Renderer(canvas);
+  } catch (error) {
+    showError(`Přenos nelze spustit. ${error.message}`);
+    throw error;
+  }
+
+  const state = {
+    playback: Mission.toPlayback(params.has('t') ? clamp(Number(params.get('t')) || 0, Mission.START, Mission.END) : Mission.START),
+    playing: params.get('pause') !== '1',
+    manual: clamp(Math.trunc(Number(params.get('cam')) || 0), 0, Cameras.MANUAL_LABELS.length) - 1,
+    // Podíl rozlišení; automaticky se snižuje na slabším hardwaru.
+    scale: 1,
+    time: 0,
+    last: null,
+    slowFrames: 0,
+    fastFrames: 0,
+    hudTimer: 0,
+    drawn: ''
+  };
+
+  const audio = new Audio3D();
+  const seek = playback => {
+    state.playback = clamp(playback, 0, total);
+    element('replay').classList.remove('visible');
+  };
+  const hud = new Hud({ seek });
+  if (params.get('hud') === '0') document.body.classList.add('clean');
+
+  // ---------------- Ovládání ----------------
+  const syncPlayButton = () => {
+    element('playButton').textContent = state.playing ? 'Pauza' : 'Přehrát';
+  };
+  const togglePlay = () => {
+    if (state.playback >= total) seek(0);
+    state.playing = !state.playing;
+    syncPlayButton();
+  };
+  const toggleHud = () => document.body.classList.toggle('clean');
+  const restart = () => {
+    seek(0);
+    if (!state.playing) togglePlay();
+  };
+  const setCamera = index => {
+    state.manual = index;
+    element('cameraSelect').value = String(index);
+  };
+  const toggleSound = () => {
+    const on = audio.toggle();
+    element('soundButton').textContent = on ? 'Vypnout zvuk' : 'Zapnout zvuk';
+    element('soundPrompt').classList.add('hidden');
+  };
+  const toggleFullscreen = () => {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen();
+  };
+
+  Cameras.MANUAL_LABELS.forEach((label, i) => element('cameraSelect').add(new Option(`${i + 1} · ${label}`, String(i))));
+  setCamera(state.manual);
+  element('cameraSelect').addEventListener('change', event => {
+    setCamera(Number(event.target.value));
+    event.target.blur();
+  });
+  element('playButton').addEventListener('click', togglePlay);
+  element('restartButton').addEventListener('click', restart);
+  element('replayButton').addEventListener('click', restart);
+  element('soundButton').addEventListener('click', toggleSound);
+  element('soundPrompt').addEventListener('click', toggleSound);
+  element('hudButton').addEventListener('click', toggleHud);
+  element('fullscreenButton').addEventListener('click', toggleFullscreen);
+  canvas.addEventListener('dblclick', toggleFullscreen);
+  syncPlayButton();
+
+  window.addEventListener('keydown', event => {
+    if (event.target.tagName === 'SELECT' || event.ctrlKey || event.metaKey || event.altKey) return;
+    const actions = {
+      ' ': togglePlay,
+      ArrowLeft: () => seek(state.playback - 5),
+      ArrowRight: () => seek(state.playback + 5),
+      r: restart,
+      m: toggleSound,
+      h: toggleHud,
+      f: toggleFullscreen,
+      0: () => setCamera(-1)
+    };
+    const camera = Number(event.key);
+    if (camera >= 1 && camera <= Cameras.MANUAL_LABELS.length) setCamera(camera - 1);
+    else if (actions[event.key]) actions[event.key]();
+    else return;
+    event.preventDefault();
+    wake();
+  });
+
+  // Ovládací prvky se po chvíli nečinnosti schovají, aby přenos působil čistě.
+  let idleTimer;
+  const wake = () => {
+    document.body.classList.add('active');
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => document.body.classList.remove('active'), 2600);
+  };
+  window.addEventListener('pointermove', wake);
+  window.addEventListener('pointerdown', wake);
+
+  canvas.addEventListener('webglcontextlost', event => {
+    event.preventDefault();
+    showError('Grafický kontext byl ztracen. Obnovte stránku.');
+    state.playing = false;
+  });
+
+  // Podle doby snímku upravuje rozlišení, aby přenos zůstal plynulý.
+  function adaptResolution(delta) {
+    if (delta > 0.028) state.slowFrames++;
+    else if (delta < 0.018) state.fastFrames++;
+    if (state.slowFrames > 30) {
+      state.scale = Math.max(0.5, state.scale - 0.1);
+      state.slowFrames = state.fastFrames = 0;
+    } else if (state.fastFrames > 240) {
+      state.scale = Math.min(1, state.scale + 0.1);
+      state.slowFrames = state.fastFrames = 0;
+    }
+  }
+
+  function loop(now) {
+    const delta = state.last === null ? 0 : Math.min((now - state.last) / 1000, 0.1);
+    state.last = now;
+    if (state.playing) {
+      state.time += delta;
+      state.playback = Math.min(total, state.playback + delta);
+      adaptResolution(delta);
+    }
+    const t = Mission.fromPlayback(state.playback);
+    if (state.playing && state.playback >= total) {
+      togglePlay();
+      element('replay').classList.add('visible');
+    }
+
+    const ratio = Math.min(window.devicePixelRatio || 1, 1.5) * state.scale;
+    const width = Math.max(2, Math.round(canvas.clientWidth * ratio));
+    const height = Math.max(2, Math.round(canvas.clientHeight * ratio));
+    // Stojící obraz se znovu nepočítá, plátno si poslední snímek podrží.
+    const key = state.playing ? '' : `${state.playback}|${state.manual}|${width}x${height}`;
+    if (key && key === state.drawn) {
+      requestAnimationFrame(loop);
+      return;
+    }
+    state.drawn = key;
+    renderer.resize(width, height);
+    // Při pauze se čas obrazu odvozuje z času mise, snímek je tak opakovatelný.
+    const frame = Scene.build(t, state.playing ? state.time : t, state.manual, width / height);
+    renderer.render(frame);
+
+    state.hudTimer -= delta;
+    if (state.hudTimer <= 0 || !state.playing) {
+      state.hudTimer = 0.066;
+      hud.update(frame, state.playback);
+    }
+    audio.update(frame, state.playing);
+    requestAnimationFrame(loop);
+  }
+
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
