@@ -8,19 +8,20 @@ function createElement(tag, properties = {}, ...children) {
 // Popisek testu společný pro nadpis i navigaci.
 const testLabel = test => `${test.number}. ${test.title}`;
 
-// Karta jedné verze modelu: náhled a název, celá je odkazem na výsledek.
-function createVersionCard(test, version) {
+// Karta jedné verze: nadpis s názvem modelu a pod ním náhled s názvem verze jako odkaz na výsledek.
+function createVersionCard(test, model, version) {
   const file = encodeURIComponent(version.file);
   const image = createElement('img', {
-    src: `previews/${file}.jpg`, alt: `Náhled: ${test.title}, ${version.name}`, loading: 'lazy'
+    src: `previews/${file}.jpg`, alt: `Náhled: ${test.title}, ${model.name}, ${version.name}`, loading: 'lazy'
   });
-  return createElement('li', {}, createElement('a', { href: `${file}.html` }, image, createElement('span', {}, version.name)));
+  const link = createElement('a', { href: `${file}.html` }, image, createElement('span', {}, version.name));
+  return createElement('li', {}, createElement('h3', {}, model.name), link);
 }
 
-// Skupina všech verzí jednoho modelu.
+// Skupina všech verzí jednoho modelu; název modelu nese každá karta.
 function createModelGroup(test, model) {
-  const cards = model.versions.map(version => createVersionCard(test, version));
-  return createElement('section', { className: 'model' }, createElement('h3', {}, model.name), createElement('ul', {}, ...cards));
+  const cards = model.versions.map(version => createVersionCard(test, model, version));
+  return createElement('section', { className: 'model' }, createElement('ul', {}, ...cards));
 }
 
 // Celý test: nadpis se zadáním a pod ním jednotlivé modely.
