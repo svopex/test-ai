@@ -2,6 +2,10 @@
 
 Zadání testů a pravidlo pro názvy souborů jsou v [TESTS.md](TESTS.md). Před prací na testu si ho přečti.
 
+## Nezávislost testů
+
+Při vytváření nového testu nesmíš používat data z předchozích testů, zejména jejich HTML soubory v kořeni projektu. Neotvírej je, nehledej v nich a nic z nich nepřebírej, ani z historie gitu, náhledů v `previews/` nebo nasazeného webu. Vycházej jen ze zadání v `TESTS.md`.
+
 ## Rozcestník a GitHub Pages
 
 - Repozitář: https://github.com/svopex/test-ai (veřejný, push přes SSH `github.com-personal`).
